@@ -38,6 +38,16 @@ func TestPastedSources(t *testing.T) {
 	}{
 		{signed, []string{signed}},
 		{signed + signed, []string{signed}},
+		{"cdn.test/file2", []string{other}},
+		{"//cdn.test/file2", []string{other}},
+		{"cdn.test/info.txt", []string{"https://cdn.test/info.txt"}},
+		{"//cdn.test/info.txt", []string{"https://cdn.test/info.txt"}},
+		{"https://cdn.test/info.txt", []string{"https://cdn.test/info.txt"}},
+		{"cdn.test/file2 cdn.test/info.txt", []string{other, "https://cdn.test/info.txt"}},
+		{"<" + other + ">", []string{other}},
+		{"\x1b[200~" + other + "\x1b[201~", []string{other}},
+		{"[200~" + other + "[201~", []string{other}},
+		{"https://example.test/a?next=https://cdn.test/file", []string{"https://example.test/a?next=https://cdn.test/file"}},
 		{"\ufeff\u200f" + signed + "\u200b\r\n\u2066" + other + "\u2069", []string{signed, other}},
 		{"https://proxy.test/https://cdn.test/file", []string{"https://proxy.test/https://cdn.test/file"}},
 		{other + " " + other, []string{other, other}},
@@ -46,6 +56,31 @@ func TestPastedSources(t *testing.T) {
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("sources(%q) = %q, %v; want %q", tt.raw, got, err, tt.want)
 		}
+	}
+}
+
+func TestNoImplicitHostForNonLinks(t *testing.T) {
+	for _, raw := range []string{"mkv", "film.mkv", "relative/path", "../file", "./example.org/file",
+		"ftp://example.org/file", "file:///example.org/file", "user@example.org/path",
+		"user:secret@example.org/file", "https:///file", "not..valid/file", `C:\downloads\film.mkv`} {
+		if got := sourceURL(raw); got != raw {
+			t.Errorf("%q changed to %q", raw, got)
+		}
+	}
+}
+
+func TestDottedDirectoryList(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("local.test", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const link = "https://example.test/download"
+	if err := os.WriteFile("local.test/list.txt", []byte(link), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sources([]string{"local.test/list.txt"})
+	if err != nil || !slices.Equal(got, []string{link}) {
+		t.Fatal(got, err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ import (
 	"herodl/internal/transfer"
 )
 
-var version, build = "0.1.2", "dev"
+var version, build = "0.1.3", "dev"
 
 const usage = `HeroDL
   herodl [--no-icons]           interactive manager
@@ -310,27 +311,69 @@ func trimSource(s string) string {
 	})
 }
 
+func unwrapPaste(s string) string {
+	s = trimSource(s)
+	for _, esc := range []string{"\x1b", ""} {
+		start, end := esc+"[200~", esc+"[201~"
+		if strings.HasPrefix(s, start) && strings.HasSuffix(s, end) {
+			return trimSource(s[len(start) : len(s)-len(end)])
+		}
+	}
+	return s
+}
+
+var bareDomain = regexp.MustCompile(`(?i)^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+func sourceURL(raw string) string {
+	raw = unwrapPaste(raw)
+	if strings.HasPrefix(raw, "<") && strings.HasSuffix(raw, ">") {
+		raw = trimSource(raw[1 : len(raw)-1])
+	}
+	// A second scheme alone may belong to a nested URL or a signed query.
+	if mid := len(raw) / 2; raw[:mid] == raw[mid:] {
+		raw = raw[:mid]
+	}
+	// Some address bars omit the scheme. Require a domain and a path so
+	// ordinary words and filenames don't become network destinations.
+	hostPath := strings.TrimPrefix(raw, "//")
+	if host, _, ok := strings.Cut(hostPath, "/"); ok && strings.Contains(host, ".") {
+		candidate := "https://" + hostPath
+		u, err := url.Parse(candidate)
+		if err == nil && u.User == nil && u.Path != "" && bareDomain.MatchString(u.Hostname()) {
+			return candidate
+		}
+	}
+	return raw
+}
+
 func sources(inputs []string) ([]string, error) {
 	var urls []string
 	for _, input := range inputs {
-		input = trimSource(input)
-		if !strings.HasPrefix(input, "http") && strings.HasSuffix(strings.ToLower(input), ".txt") {
+		input = unwrapPaste(input)
+		lower := strings.ToLower(input)
+		if strings.HasSuffix(lower, ".txt") && !strings.HasPrefix(lower, "http://") &&
+			!strings.HasPrefix(lower, "https://") && !strings.HasPrefix(input, "//") {
 			name := strings.ReplaceAll(input, `\ `, " ")
 			if u, err := url.Parse(name); err == nil && u.Scheme == "file" {
 				name = u.Path
 			}
 			st, err := os.Stat(name)
-			if err != nil {
-				return nil, err
+			if err == nil {
+				if !st.Mode().IsRegular() || st.Size() > 2<<20 {
+					return nil, errors.New("expected a list file under 2 MiB")
+				}
+				data, err := os.ReadFile(name)
+				if err != nil {
+					return nil, err
+				}
+				input = string(data)
+			} else {
+				// Prefer a real local list, but a pasted URL can also end in .txt.
+				first := sourceURL(strings.Fields(input)[0])
+				if !strings.HasPrefix(first, "https://") && !strings.HasPrefix(first, "http://") {
+					return nil, errors.New("cannot open .txt list; check the file path")
+				}
 			}
-			if !st.Mode().IsRegular() || st.Size() > 2<<20 {
-				return nil, errors.New("expected a list file under 2 MiB")
-			}
-			data, err := os.ReadFile(name)
-			if err != nil {
-				return nil, err
-			}
-			input = string(data)
 		}
 		for _, line := range strings.Split(input, "\n") {
 			line = trimSource(line)
@@ -338,13 +381,9 @@ func sources(inputs []string) ([]string, error) {
 				continue
 			}
 			for _, raw := range strings.Fields(line) {
-				raw = trimSource(raw)
+				raw = sourceURL(raw)
 				if raw == "" {
 					continue
-				}
-				// A second scheme alone may belong to a nested URL or a signed query.
-				if mid := len(raw) / 2; raw[:mid] == raw[mid:] {
-					raw = raw[:mid]
 				}
 				urls = append(urls, raw)
 			}
@@ -379,9 +418,12 @@ func prepare(ctx context.Context, input []string, cfg settings, name string, bas
 	defer client.CloseIdleConnections()
 	resolver := resolve.New(ctx, client, password)
 	var out []transfer.Request
-	for _, raw := range urls {
+	for i, raw := range urls {
 		files, err := resolver.Resolve(raw)
 		if err != nil {
+			if len(urls) > 1 && errors.Is(err, resolve.ErrInvalidURL) {
+				return nil, fmt.Errorf("Link %d: %w; check for extra spaces", i+1, resolve.ErrInvalidURL)
+			}
 			return nil, err
 		}
 		if (len(urls) > 1 || len(files) > 1) && (name != "" || base.SHA256 != "") {

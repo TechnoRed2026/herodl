@@ -19,6 +19,9 @@ import (
 // retry with a new Resolver. Use errors.Is to recognize wrapped errors.
 var ErrPassword = errors.New("folder password required or incorrect")
 
+// ErrInvalidURL identifies link syntax errors that can be corrected in the editor.
+var ErrInvalidURL = errors.New("invalid HTTP(S) URL")
+
 // File is one selectable download. Size is -1 when unknown. Name is a
 // suggested basename, not a path. URLs may contain private share keys.
 type File struct {
@@ -146,10 +149,10 @@ func parseURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil || strings.ContainsAny(raw, "\\\r\n\t") || strings.ContainsAny(u.Host, "% ") {
-		return nil, errors.New("invalid HTTP(S) URL; check for extra text or invalid characters")
+		return nil, fmt.Errorf("%w; check for extra text or invalid characters", ErrInvalidURL)
 	}
 	if u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, errors.New("expected a full HTTP(S) URL including the host")
+		return nil, fmt.Errorf("%w; use https://host/file", ErrInvalidURL)
 	}
 	if u.User != nil {
 		return nil, errors.New("remove embedded credentials from the HTTP(S) URL")

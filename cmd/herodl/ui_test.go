@@ -46,6 +46,93 @@ func TestDoublePasteThroughAddField(t *testing.T) {
 	}
 }
 
+func TestDashboardStreamedURL(t *testing.T) {
+	const link = "https://cdn.test/Series/S01/480p/Example.Dubbed.mkv"
+	for _, chunkSize := range []int{1, 2, 8, len(link)} {
+		for _, empty := range []bool{true, false} {
+			m := testModel(t)
+			if empty {
+				m.jobs = nil
+			}
+			for i := 0; i < len(link); i += chunkSize {
+				m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(link[i:min(len(link), i+chunkSize)])})
+			}
+			if m.page != "" || m.field != "add" || m.input.Value() != link {
+				t.Fatalf("chunk size %d, empty %t: page=%q field=%q input=%q", chunkSize, empty, m.page, m.field, m.input.Value())
+			}
+			_, submit := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			got := submit().(filesMsg)
+			if got.err != nil || len(got.files) != 1 || got.files[0].URL != link {
+				t.Fatalf("unexpected result: %+v", got)
+			}
+		}
+	}
+}
+
+func TestAddKeepsInvalidInput(t *testing.T) {
+	m := testModel(t)
+	m.key("a")
+	// Enter may arrive before the asynchronous clipboard response.
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.field != "add" {
+		t.Fatal("empty submission lost focus")
+	}
+	const input = "https://cdn.test/episode. mkv"
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(input), Paste: true})
+	_, submit := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	msg := submit()
+	m.Update(msg)
+	if m.field != "add" || m.input.Value() != input || !strings.Contains(ansi.Strip(m.View()), "Link 2") {
+		t.Fatalf("missing input or error:\n%s", ansi.Strip(m.View()))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.key("a")
+	m.Update(msg)
+	if m.input.Value() != "" {
+		t.Fatal("stale error replaced a new input")
+	}
+}
+
+func TestAddAsyncClipboard(t *testing.T) {
+	m := testModel(t)
+	m.key("a")
+	_, paste := m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if paste == nil {
+		t.Fatal("clipboard read was not scheduled")
+	}
+	reply := clipboardMsg{editor: m.editor, text: "https://cdn.test/file.mkv"}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, submit := m.Update(reply)
+	if submit == nil || m.field != "" {
+		t.Fatal("Enter did not wait for the clipboard")
+	}
+	got := submit().(filesMsg)
+	if got.err != nil || len(got.files) != 1 || got.files[0].URL != reply.text {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+
+	m.key("a")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	reply.editor = m.editor
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.key("a")
+	m.Update(reply)
+	if m.input.Value() != "" {
+		t.Fatal("late clipboard response leaked into a different editor")
+	}
+}
+
+func TestInvalidClipboardPrivacy(t *testing.T) {
+	m := testModel(t)
+	for _, text := range []string{"private text", "https://user:private@cdn.test/file"} {
+		_, prepare := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(text)})
+		m.Update(prepare())
+		if m.field != "" || strings.Contains(ansi.Strip(m.View()), "private") {
+			t.Fatal("invalid clipboard contents exposed")
+		}
+	}
+}
+
 func testModel(t *testing.T) *model {
 	t.Helper()
 	base := t.TempDir()

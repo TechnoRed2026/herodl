@@ -7,6 +7,7 @@ import (
 	"herodl/internal/store"
 	"math"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/atotto/clipboard"
@@ -27,6 +28,11 @@ type filesMsg struct {
 	err    error
 	source string
 }
+type clipboardMsg struct {
+	editor int
+	text   string
+	err    error
+}
 type model struct {
 	prefs                       preferences
 	speed                       speedPanel
@@ -42,6 +48,9 @@ type model struct {
 	hits                        []hit
 	page, field, status, update string
 	input                       textinput.Model
+	editor                      int
+	pasting, submitAfterPaste   bool
+	addError                    string
 	jobs                        []transfer.Job
 	start, last, saved          time.Time
 	noticeUntil                 time.Time
@@ -135,7 +144,9 @@ func (m *model) animate(now time.Time) tea.Cmd {
 	return m.tick()
 }
 func (m *model) edit(field, value string) tea.Cmd {
-	m.status = ""
+	m.status, m.addError = "", ""
+	m.editor++
+	m.pasting, m.submitAfterPaste = false, false
 	m.field = field
 	m.input = textinput.New()
 	m.input.Prompt = ""
@@ -145,6 +156,19 @@ func (m *model) edit(field, value string) tea.Cmd {
 	m.input.CursorEnd()
 	return m.input.Focus()
 }
+
+func (m *model) pasteIntoEditor() tea.Cmd {
+	if m.pasting {
+		return nil
+	}
+	m.pasting = true
+	editor := m.editor
+	return func() tea.Msg {
+		text, err := clipboard.ReadAll()
+		return clipboardMsg{editor, text, err}
+	}
+}
+
 func (m *model) prepare(raw string, clip bool) tea.Cmd {
 	return m.resolve(raw, clip, "")
 }
@@ -246,6 +270,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if x.text != "" {
 			m.status = clean(x.text)
 		}
+	case clipboardMsg:
+		if m.field != "add" || x.editor != m.editor {
+			break
+		}
+		m.pasting = false
+		submit := m.submitAfterPaste
+		m.submitAfterPaste = false
+		if x.err != nil || trimSource(x.text) == "" {
+			m.addError = "No clipboard text available; paste the link in the terminal"
+			break
+		}
+		m.addError = ""
+		m.input, cmd = m.input.Update(tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(x.text)})
+		if submit {
+			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		}
 	case filesMsg:
 		if (m.field != "" || m.page != "") && (len(x.files) > 1 || errors.Is(x.err, resolve.ErrPassword)) {
 			// A folder lookup may finish while another dialog owns the keyboard.
@@ -255,6 +295,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.edit("folder password", "")
 			m.input.EchoMode = textinput.EchoPassword
 			m.input.EchoCharacter = '*'
+		} else if errors.Is(x.err, resolve.ErrInvalidURL) && m.field == "" && m.page == "" &&
+			x.source == m.input.Value() && !strings.Contains(x.source, "@") {
+			// Only restore text the user already had in this editor, never a
+			// background clipboard read, list file contents or embedded credentials.
+			cmd = m.edit("add", x.source)
+			m.addError = clean(x.err.Error())
 		} else if x.err != nil {
 			m.status = clean(x.err.Error())
 		} else if len(x.files) > 1 {
@@ -308,13 +354,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.field != "" {
+			if m.field == "add" && x.Type == tea.KeyCtrlV {
+				return m, m.pasteIntoEditor()
+			}
 			switch x.String() {
 			case "esc":
 				m.input.Reset()
 				m.pending = ""
+				m.addError = ""
 				m.field = ""
 			case "enter":
 				f, value := m.field, m.input.Value()
+				if f == "add" && (m.pasting || trimSource(value) == "") {
+					m.submitAfterPaste = m.pasting
+					break
+				}
 				m.field = ""
 				if m.page == "settings" {
 					cmd = m.applySetting(f, value)
@@ -330,12 +384,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					cmd = m.act(f, value)
 				}
 			default:
+				m.addError = ""
+				m.submitAfterPaste = false
 				m.input, cmd = m.input.Update(msg)
 			}
 		} else if x.Paste && m.page == "" {
 			cmd = m.prepare(string(x.Runes), false)
-		} else if m.page == "" && len(m.jobs) == 0 && x.Type == tea.KeyRunes && len(x.Runes) > 1 {
-			// Terminals without bracketed paste deliver links as a batch of runes.
+		} else if m.page == "" && x.Type == tea.KeyRunes && !x.Alt &&
+			(len(x.Runes) > 1 || strings.ContainsAny(string(x.Runes), "hH[/<")) {
+			// Windows can deliver a pasted URL one character at a time.
+			// Capture the initial h before the t triggers the speed test.
 			cmd = m.edit("add", string(x.Runes))
 		} else {
 			cmd = m.key(x.String())

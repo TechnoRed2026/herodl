@@ -281,7 +281,9 @@ func (s *screen) render() {
 	default:
 		s.pageView()
 	}
-	if s.status != "" && s.field == "" {
+	if s.field == "add" && s.addError != "" {
+		s.lines[s.noticeRow] = " " + color(s.t.Yellow, s.addError)
+	} else if s.status != "" && s.field == "" {
 		s.lines[s.noticeRow] = " " + color(s.t.Yellow, clean(s.status))
 	}
 	s.buttons(s.noticeRow+1, s.actions(), false)

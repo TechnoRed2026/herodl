@@ -1,0 +1,287 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"time"
+
+	"github.com/atotto/clipboard"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"herodl/internal/transfer"
+)
+
+type frame time.Time
+type notice struct {
+	text string
+	err  error
+}
+type filesMsg struct {
+	files []transfer.Request
+	err   error
+}
+type model struct {
+	a                           *app
+	ctx                         context.Context
+	ascii                       bool
+	w, h, selected, window      int
+	page, field, status, update string
+	input                       textinput.Model
+	jobs                        []transfer.Job
+	start, last, saved          time.Time
+	eased                       map[int]float64
+	glide                       float64
+}
+
+func dashboard(ctx context.Context, a *app, ascii bool) error {
+	defer restoreConsole()()
+	now := time.Now()
+	m := &model{ctx: ctx, a: a, ascii: ascii, input: textinput.New(), start: now, last: now, saved: now, eased: map[int]float64{}}
+	a.q.Start(a.options())
+	m.jobs = a.q.Jobs()
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+func (m *model) tick() tea.Cmd {
+	delay := time.Second / 20
+	if !m.a.cfg.Animations || len(m.jobs) == 0 && time.Since(m.start) > time.Second {
+		delay = time.Second / 4
+	}
+	return tea.Tick(delay, func(t time.Time) tea.Msg { return frame(t) })
+}
+func (m *model) Init() tea.Cmd { return m.tick() }
+func approach(cur, target, rate, dt float64) float64 {
+	return cur + (target-cur)*(1-math.Exp(-rate*dt))
+}
+func fraction(j transfer.Job) float64 {
+	if j.Status == "complete" {
+		return 1
+	}
+	if j.Total <= 0 {
+		return 0
+	}
+	return min(1, float64(j.Done)/float64(j.Total))
+}
+func (m *model) animate(now time.Time) tea.Cmd {
+	dt := now.Sub(m.last).Seconds()
+	m.last = now
+	if jobs, ok := m.a.q.TryJobs(); ok {
+		m.jobs = jobs
+	}
+	m.selected = max(0, min(m.selected, len(m.jobs)-1))
+	m.glide = approach(m.glide, float64(m.selected), 18, dt)
+	for _, j := range m.jobs {
+		m.eased[j.ID] = approach(m.eased[j.ID], fraction(j), 12, dt)
+	}
+	if now.Sub(m.saved) >= 10*time.Second {
+		m.saved = now
+		meter := m.a.meter
+		return tea.Batch(m.tick(), func() tea.Msg { return notice{err: meter.Save()} })
+	}
+	return m.tick()
+}
+func (m *model) edit(field, value string) tea.Cmd {
+	m.field = field
+	m.input = textinput.New()
+	m.input.Prompt = "> "
+	m.input.CharLimit = 16384
+	m.input.Width = max(5, m.w-9)
+	m.input.SetValue(value)
+	m.input.CursorEnd()
+	return m.input.Focus()
+}
+func (m *model) prepare(raw string, clip bool) tea.Cmd {
+	cfg := m.a.cfg
+	m.status = "Reading sources..."
+	return func() tea.Msg {
+		if clip {
+			s, err := clipboard.ReadAll()
+			if err != nil {
+				return notice{err: err}
+			}
+			raw = s
+		}
+		files, err := prepare([]string{raw}, cfg.Dir, "", transfer.Request{Segments: cfg.Segments})
+		return filesMsg{files, err}
+	}
+}
+func (m *model) enqueue(files []transfer.Request) tea.Cmd {
+	q, opts := m.a.q, m.a.options()
+	return func() tea.Msg {
+		ids, err := q.Add(files)
+		if err == nil {
+			q.Start(opts)
+		}
+		return notice{fmt.Sprintf("Added %d file(s)", len(ids)), err}
+	}
+}
+func (m *model) job() transfer.Job {
+	if m.selected >= len(m.jobs) {
+		return transfer.Job{}
+	}
+	return m.jobs[m.selected]
+}
+func (m *model) act(action, value string) tea.Cmd {
+	q, opts, j := m.a.q, m.a.options(), m.job()
+	return func() tea.Msg {
+		if action == "open" || action == "show" {
+			return notice{err: openJob(j, action == "show")}
+		}
+		err := q.Action(j.ID, action, value)
+		if err == nil {
+			q.Start(opts)
+		}
+		return notice{fmt.Sprintf("#%d  %s", j.ID, action), err}
+	}
+}
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch x := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = x.Width, x.Height
+		m.input.Width = max(5, m.w-9)
+	case frame:
+		cmd = m.animate(time.Time(x))
+	case notice:
+		if x.err != nil {
+			m.status = clean(x.err.Error())
+		} else if x.text != "" {
+			m.status = clean(x.text)
+		}
+	case filesMsg:
+		if x.err != nil {
+			m.status = clean(x.err.Error())
+		} else {
+			cmd = m.enqueue(x.files)
+		}
+	case tea.MouseMsg:
+		if m.field != "" {
+			break
+		}
+		switch x.Button {
+		case tea.MouseButtonWheelUp:
+			cmd = m.key("up")
+		case tea.MouseButtonWheelDown:
+			cmd = m.key("down")
+		case tea.MouseButtonLeft:
+			if x.Action != tea.MouseActionPress {
+				break
+			}
+			if x.Y == m.h-1 {
+				_, buttons := m.footer()
+				for _, b := range buttons {
+					if x.X >= b.from && x.X < b.to {
+						cmd = m.key(b.key)
+						break
+					}
+				}
+			} else if m.page == "" {
+				g := m.geometry()
+				i := g.first + (x.Y-3)/g.stride
+				if x.X < g.left && x.Y >= 3 && i < len(m.jobs) && i < g.first+g.count {
+					m.selected = i
+				}
+			}
+		}
+	case tea.KeyMsg:
+		if x.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.field != "" {
+			switch x.String() {
+			case "esc":
+				m.field = ""
+			case "enter":
+				f, value := m.field, m.input.Value()
+				m.field = ""
+				if f == "add" {
+					cmd = m.prepare(value, false)
+				} else {
+					cmd = m.act(f, value)
+				}
+			default:
+				m.input, cmd = m.input.Update(msg)
+			}
+		} else if x.Paste && m.page == "" {
+			cmd = m.prepare(string(x.Runes), false)
+		} else {
+			cmd = m.key(x.String())
+		}
+	default:
+		if m.field != "" {
+			m.input, cmd = m.input.Update(msg)
+		}
+	}
+	return m, cmd
+}
+func (m *model) key(k string) tea.Cmd {
+	if m.page == "cancel" {
+		switch k {
+		case "y":
+			m.page = ""
+			return m.act("cancel", "")
+		case "n", "esc":
+			m.page = ""
+		}
+		return nil
+	}
+	if m.page != "" {
+		if k == "esc" || k == "?" || k == "q" {
+			m.page = ""
+		}
+		return nil
+	}
+	switch k {
+	case "q":
+		return tea.Quit
+	case "?":
+		m.page = "help"
+	case "up", "k":
+		m.selected = max(0, m.selected-1)
+	case "down", "j":
+		m.selected = max(0, min(len(m.jobs)-1, m.selected+1))
+	case "home":
+		m.selected = 0
+	case "end":
+		m.selected = max(0, len(m.jobs)-1)
+	case "a":
+		return m.edit("add", "")
+	case "v", "ctrl+v":
+		return m.prepare("", true)
+	case "g":
+		m.window = (m.window + 1) % 3
+	case "esc":
+		m.status = ""
+	default:
+		j := m.job()
+		if j.ID == 0 {
+			return nil
+		}
+		switch k {
+		case " ":
+			if j.Status == "running" || j.Status == "queued" {
+				return m.act("pause", "")
+			}
+			return m.act("resume", "")
+		case "x":
+			m.page = "cancel"
+		case "r":
+			return m.act("retry", "")
+		case "n":
+			return m.edit("rename", filepath.Base(j.Path))
+		case "f":
+			return m.edit("folder", filepath.Dir(j.Path))
+		case "o", "enter":
+			return m.act("open", "")
+		case "d":
+			return m.act("show", "")
+		}
+	}
+	return nil
+}

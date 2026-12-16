@@ -21,6 +21,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/gofrs/flock"
 	"herodl/internal/store"
+	"herodl/internal/traffic"
 	"herodl/internal/transfer"
 )
 
@@ -51,19 +52,24 @@ func clean(s string) string {
 }
 
 type settings struct {
-	Dir      string `json:"folder"`
-	Segments int    `json:"segments"`
-	Jobs     int    `json:"concurrent"`
-	Limit    int64  `json:"speed_limit"`
+	Dir        string `json:"folder"`
+	Segments   int    `json:"segments"`
+	Jobs       int    `json:"concurrent"`
+	Limit      int64  `json:"speed_limit"`
+	Theme      string `json:"theme"`
+	Layout     string `json:"layout"`
+	Animations bool   `json:"animations"`
 }
 type app struct {
-	base string
-	cfg  settings
-	q    *transfer.Queue
+	base  string
+	cfg   settings
+	q     *transfer.Queue
+	meter *traffic.Meter
 }
 
 func (a *app) options() transfer.Options {
-	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit}
+	m := a.meter
+	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit, Traffic: func(id int, n int64) { m.Add(id, n, 0) }}
 }
 func (a *app) load() error {
 	base := os.Getenv("HERODL_CONFIG")
@@ -79,7 +85,7 @@ func (a *app) load() error {
 	if err != nil {
 		return err
 	}
-	a.cfg = settings{Dir: filepath.Join(home, "Downloads"), Segments: 8, Jobs: 3}
+	a.cfg = settings{Dir: filepath.Join(home, "Downloads"), Segments: 8, Jobs: 3, Theme: "hero", Layout: "split", Animations: true}
 	if err := store.Read(filepath.Join(base, "settings.json"), &a.cfg); err != nil {
 		return err
 	}
@@ -90,7 +96,7 @@ func (a *app) load() error {
 }
 func run(args []string) (result error) {
 	if len(args) == 0 {
-		args = []string{"help"}
+		args = []string{"tui"}
 	}
 	cmd, args := args[0], args[1:]
 	switch cmd {
@@ -114,6 +120,11 @@ func run(args []string) (result error) {
 		return errors.New("HeroDL is already managing this queue; use the open manager")
 	}
 	defer lock.Unlock()
+	a.meter, err = traffic.Load(filepath.Join(a.base, "traffic.json"))
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, a.meter.Save()) }()
 	a.q, err = transfer.Load(filepath.Join(a.base, "queue.json"), a.options())
 	if err != nil {
 		return err
@@ -126,6 +137,8 @@ func run(args []string) (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	switch cmd {
+	case "tui", "--no-icons":
+		return dashboard(ctx, a, cmd == "--no-icons" || len(args) > 0 && args[0] == "--no-icons")
 	case "list":
 		if len(args) > 0 && args[0] == "--json" {
 			jobs := a.q.Jobs()

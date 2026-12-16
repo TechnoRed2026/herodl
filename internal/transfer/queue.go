@@ -125,6 +125,15 @@ func (q *Queue) Jobs() []Job {
 	defer q.mu.Unlock()
 	return q.jobs()
 }
+
+// TryJobs lets the renderer keep its previous frame during a disk flush.
+func (q *Queue) TryJobs() ([]Job, bool) {
+	if !q.mu.TryLock() {
+		return nil, false
+	}
+	defer q.mu.Unlock()
+	return q.jobs(), true
+}
 func (q *Queue) save() error {
 	q.saveErr = store.Write(q.path, q.jobs())
 	return q.saveErr

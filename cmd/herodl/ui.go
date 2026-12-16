@@ -33,6 +33,7 @@ type model struct {
 	saving, dirty               bool
 	pick                        selection
 	pending                     string
+	waiting                     []filesMsg
 	a                           *app
 	ctx                         context.Context
 	ascii                       bool
@@ -227,7 +228,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = clean(x.text)
 		}
 	case filesMsg:
-		if errors.Is(x.err, resolve.ErrPassword) {
+		if (m.field != "" || m.page != "") && (len(x.files) > 1 || errors.Is(x.err, resolve.ErrPassword)) {
+			// A folder lookup may finish while another dialog owns the keyboard.
+			m.waiting = append(m.waiting, x)
+		} else if errors.Is(x.err, resolve.ErrPassword) {
 			m.pending = x.source
 			cmd = m.edit("folder password", "")
 			m.input.EchoMode = textinput.EchoPassword
@@ -291,6 +295,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.field != "" {
 			switch x.String() {
 			case "esc":
+				m.input.Reset()
+				m.pending = ""
 				m.field = ""
 			case "enter":
 				f, value := m.field, m.input.Value()
@@ -320,6 +326,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.field != "" {
 			m.input, cmd = m.input.Update(msg)
 		}
+	}
+	if m.field == "" && m.page == "" && len(m.waiting) > 0 {
+		next := m.waiting[0]
+		m.waiting[0] = filesMsg{}
+		m.waiting = m.waiting[1:]
+		_, prompt := m.Update(next)
+		cmd = tea.Batch(cmd, prompt)
 	}
 	return m, cmd
 }

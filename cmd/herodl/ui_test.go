@@ -1,7 +1,9 @@
 package main
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"herodl/internal/resolve"
 	"herodl/internal/traffic"
 	"herodl/internal/transfer"
 	"path/filepath"
@@ -9,6 +11,24 @@ import (
 	"testing"
 	"time"
 )
+
+func TestDelayedFolderPrompt(t *testing.T) {
+	m := testModel(t)
+	m.key("x")
+	m.Update(filesMsg{err: resolve.ErrPassword, source: "first"})
+	m.Update(filesMsg{files: make([]transfer.Request, 2)})
+	if m.page != "cancel" || m.field != "" {
+		t.Fatal("late resolver interrupted a confirmation")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.page != "" || m.field != "folder password" || m.pending != "first" {
+		t.Fatal("password prompt lost")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.page != "files" || m.pending != "" || len(m.pick.files) != 2 {
+		t.Fatal("checklist lost")
+	}
+}
 
 func testModel(t *testing.T) *model {
 	t.Helper()

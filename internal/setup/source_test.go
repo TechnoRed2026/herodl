@@ -216,6 +216,15 @@ cp "$FIXTURES/${3##*/}" "$2"
 	if out, err := bootstrap(); err != nil || read(t, ran) != "install --no-font" {
 		t.Fatal(out, err)
 	}
+	t.Setenv("HERODL_RELEASE", "")
+	t.Setenv("HERODL_TAG", "")
+	put(t, filepath.Join(root, "go"), "#!/bin/sh\necho 'go version go1.18.1 linux/amd64'\n")
+	if err := os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := bootstrap(); err != nil || read(t, ran) != "install --no-font" {
+		t.Fatal("old Go did not select the release", out, err)
+	}
 }
 
 func TestBashSourceBootstrap(t *testing.T) {

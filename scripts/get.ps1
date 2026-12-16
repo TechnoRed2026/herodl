@@ -12,7 +12,11 @@ function Install-HeroDL {
     if ($LASTEXITCODE) { throw 'HeroDL update failed.' }
     return
   }
+  $canBuild = $false
   if (!$tag -and $env:HERODL_RELEASE -ne '1' -and (Get-Command go.exe -ErrorAction SilentlyContinue) -and (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+    $canBuild = ((& go.exe version) -match 'go1\.(\d+)\.') -and ([int]$Matches[1] -ge 26)
+  }
+  if ($canBuild) {
     $src = if ($env:HERODL_SRC) { $env:HERODL_SRC } else { Join-Path $env:LOCALAPPDATA 'HeroDL\src' }
     $repo = if ($env:HERODL_REPO) { $env:HERODL_REPO } else { 'https://github.com/TechnoRed2026/herodl.git' }
     if ($repo -notmatch '^(https://[^@?#]+|[a-z]:[\\/].*|file:///[^@?#]+)$') { throw 'Use an HTTPS URL without credentials or an absolute local path.' }

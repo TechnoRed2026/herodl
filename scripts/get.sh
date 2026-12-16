@@ -4,6 +4,13 @@ set -euo pipefail
 
 fail() { printf '  [x] %s\n' "$1" >&2; exit 1; }
 
+can_build() {
+  local version
+  command -v git >/dev/null && command -v go >/dev/null || return 1
+  version=$(GOTOOLCHAIN=local go version 2>/dev/null) || return 1
+  [[ "$version" =~ go1\.([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 26 ))
+}
+
 download() {
   curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 300 \
     -o "$2" "$1" || fail "Could not download $1. For a source install, install Git and Go."
@@ -59,8 +66,7 @@ main() {
     fi
     exec "$target" update "$@" <"$input"
   fi
-  if [ -n "${HERODL_TAG:-}" ] || [ "${HERODL_RELEASE:-}" = 1 ] ||
-     ! command -v go >/dev/null || ! command -v git >/dev/null; then
+  if [ -n "${HERODL_TAG:-}" ] || [ "${HERODL_RELEASE:-}" = 1 ] || ! can_build; then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/herodl.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     release "$@"

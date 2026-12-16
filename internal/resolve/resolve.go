@@ -145,9 +145,14 @@ func (p site) Resolve(raw string) ([]File, error) {
 func parseURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") ||
-		u.User != nil || strings.ContainsAny(raw, "\\\r\n\t") || strings.ContainsAny(u.Host, "% ") {
-		return nil, errors.New("expected an HTTP(S) URL without embedded credentials")
+	if err != nil || strings.ContainsAny(raw, "\\\r\n\t") || strings.ContainsAny(u.Host, "% ") {
+		return nil, errors.New("invalid HTTP(S) URL; check for extra text or invalid characters")
+	}
+	if u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("expected a full HTTP(S) URL including the host")
+	}
+	if u.User != nil {
+		return nil, errors.New("remove embedded credentials from the HTTP(S) URL")
 	}
 	return u, nil
 }

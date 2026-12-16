@@ -54,8 +54,11 @@ func Limit(bytes int64) *rate.Limiter {
 
 func (r Request) Validate() error {
 	u, err := url.Parse(r.URL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
-		return errors.New("expected an HTTP(S) URL without embedded credentials")
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("invalid download URL; expected a full HTTP(S) URL")
+	}
+	if u.User != nil {
+		return errors.New("remove embedded credentials from the HTTP(S) URL")
 	}
 	if r.Segments < 0 || r.Segments > 32 || r.Limit < 0 {
 		return errors.New("use 1-32 segments and a nonnegative byte limit")

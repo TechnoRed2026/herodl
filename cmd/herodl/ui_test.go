@@ -32,6 +32,20 @@ func TestDelayedFolderPrompt(t *testing.T) {
 	}
 }
 
+func TestDoublePasteThroughAddField(t *testing.T) {
+	m := testModel(t)
+	m.key("a")
+	link := "https://cdn.test/" + strings.Repeat("folder/", 14) + "example.mkv"
+	paste := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(link), Paste: true}
+	m.Update(paste)
+	m.Update(paste)
+	_, submit := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got := submit().(filesMsg)
+	if got.err != nil || len(got.files) != 1 || got.files[0].URL != link || got.files[0].Source != "" {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+}
+
 func testModel(t *testing.T) *model {
 	t.Helper()
 	base := t.TempDir()

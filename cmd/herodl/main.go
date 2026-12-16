@@ -28,7 +28,7 @@ import (
 	"herodl/internal/transfer"
 )
 
-var version, build = "0.1.1", "dev"
+var version, build = "0.1.2", "dev"
 
 const usage = `HeroDL
   herodl [--no-icons]           interactive manager
@@ -303,10 +303,17 @@ func openJob(j transfer.Job, folder bool) error {
 	return exec.CommandContext(ctx, program, target).Run()
 }
 
+func trimSource(s string) string {
+	// Clipboard text can include a BOM or invisible direction marks.
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || r == '"' || r == '\''
+	})
+}
+
 func sources(inputs []string) ([]string, error) {
 	var urls []string
 	for _, input := range inputs {
-		input = strings.Trim(strings.TrimSpace(input), `"'`)
+		input = trimSource(input)
 		if !strings.HasPrefix(input, "http") && strings.HasSuffix(strings.ToLower(input), ".txt") {
 			name := strings.ReplaceAll(input, `\ `, " ")
 			if u, err := url.Parse(name); err == nil && u.Scheme == "file" {
@@ -323,14 +330,23 @@ func sources(inputs []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			input = strings.TrimPrefix(string(data), "\ufeff")
+			input = string(data)
 		}
 		for _, line := range strings.Split(input, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			line = trimSource(line)
+			if strings.HasPrefix(line, "#") {
 				continue
 			}
 			for _, raw := range strings.Fields(line) {
-				urls = append(urls, strings.Trim(raw, `"'`))
+				raw = trimSource(raw)
+				if raw == "" {
+					continue
+				}
+				// A second scheme alone may belong to a nested URL or a signed query.
+				if mid := len(raw) / 2; raw[:mid] == raw[mid:] {
+					raw = raw[:mid]
+				}
+				urls = append(urls, raw)
 			}
 		}
 	}

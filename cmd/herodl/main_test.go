@@ -5,8 +5,49 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestDownloadDoublePaste(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HERODL_CONFIG", dir)
+	const path = "/cdn/Series/S01/480p/Example.S01E01.480p.Dubbed.mkv"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != path {
+			t.Errorf("unexpected request path: %s", r.RequestURI)
+		}
+		w.Write([]byte("test"))
+	}))
+	defer s.Close()
+	link := s.URL + path
+	if err := run([]string{"get", "--dir", dir, link + link}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, filepath.Base(path))); err != nil || string(data) != "test" {
+		t.Fatal("download did not complete", err)
+	}
+}
+
+func TestPastedSources(t *testing.T) {
+	const signed = "https://cdn.test/file?next=https://cdn.test/file&sig=x%2By%3D"
+	const other = "https://cdn.test/file2"
+	for _, tt := range []struct {
+		raw  string
+		want []string
+	}{
+		{signed, []string{signed}},
+		{signed + signed, []string{signed}},
+		{"\ufeff\u200f" + signed + "\u200b\r\n\u2066" + other + "\u2069", []string{signed, other}},
+		{"https://proxy.test/https://cdn.test/file", []string{"https://proxy.test/https://cdn.test/file"}},
+		{other + " " + other, []string{other, other}},
+	} {
+		got, err := sources([]string{tt.raw})
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("sources(%q) = %q, %v; want %q", tt.raw, got, err, tt.want)
+		}
+	}
+}
 
 func TestCLIBatch(t *testing.T) {
 	dir := t.TempDir()

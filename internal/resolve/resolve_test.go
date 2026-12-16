@@ -150,6 +150,20 @@ func TestInvalidInput(t *testing.T) {
 	reject(t, r, "https://catbox.moe/", "album")
 }
 
+func TestURLDiagnostics(t *testing.T) {
+	r := New(t.Context(), offline(t), "")
+	for _, raw := range []string{"example.test/file", "https:///file", "https://example.test/%xx"} {
+		_, err := r.Resolve(raw)
+		if err == nil || strings.Contains(err.Error(), "credentials") {
+			t.Errorf("misleading error for %q: %v", raw, err)
+		}
+	}
+	_, err := r.Resolve("https://user:private@example.test/file")
+	if err == nil || !strings.Contains(err.Error(), "credentials") || strings.Contains(err.Error(), "private") {
+		t.Errorf("expected a redacted credentials error, got %v", err)
+	}
+}
+
 func TestMetadataFailures(t *testing.T) {
 	const target = "https://www.mediafire.com/file/id/name?key=private"
 	for code, reason := range map[int]string{401: "sign-in", 403: "sign-in", 404: "not found", 410: "expired", 429: "rate limited", 503: "503"} {

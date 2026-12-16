@@ -45,6 +45,8 @@ func (s *screen) pageView() {
 			"   File progress, transfer details and speed test history",
 			"   Actions follow the selected transfer", "",
 			bold(t.Yellow, s.icon("\uf0ad  ", "!  ")+"Fixed"),
+			"   Double-pasted links now use the original URL",
+			"   Clearer errors for malformed links",
 			"   Mouse targets now follow scrolling and resizing",
 			"   Selection colors cover the entire row",
 		}

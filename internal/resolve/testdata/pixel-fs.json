@@ -1,0 +1,9 @@
+{
+  "permissions": {"read":true,"write":false},
+  "path": [{"name": "home", "type": "dir"}],
+  "children": [
+    {"name": "a ?#%.txt", "type": "file", "file_size": 3,
+     "sha256_sum":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+    {"name": "Sub Folder", "type": "dir"}
+  ]
+}

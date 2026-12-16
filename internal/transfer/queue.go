@@ -55,6 +55,7 @@ func (t *task) snapshot() Job {
 }
 
 type Options struct {
+	Refresh func(context.Context, *http.Client, Request) (Request, error)
 	Max     int
 	Limit   int64
 	Client  func(string) (*http.Client, error)
@@ -208,6 +209,10 @@ func (q *Queue) run(ctx context.Context, t *task, opts Options, global *rate.Lim
 	if opts.Client != nil {
 		client, err = opts.Client(t.Proxy)
 	}
+	req := t.Request
+	if err == nil && opts.Refresh != nil && req.Source != "" && req.Headers == nil {
+		req, err = opts.Refresh(ctx, client, req)
+	}
 	if err == nil {
 		e := Engine{Client: client, Global: global, Report: func(p Progress) {
 			q.mu.Lock()
@@ -223,7 +228,7 @@ func (q *Queue) run(ctx context.Context, t *task, opts Options, global *rate.Lim
 				opts.Traffic(t.ID, p.Delta)
 			}
 		}}
-		err = e.Download(ctx, t.Request)
+		err = e.Download(ctx, req)
 	}
 	if client != nil {
 		client.CloseIdleConnections()
@@ -251,7 +256,7 @@ func (q *Queue) run(ctx context.Context, t *task, opts Options, global *rate.Lim
 
 func (t *task) ownsPart() bool {
 	var prev state
-	return store.Read(Partial(t.Path)+".json", &prev) == nil && prev.Key == key(t.URL)
+	return store.Read(Partial(t.Path)+".json", &prev) == nil && prev.Key == t.Request.key()
 }
 func (t *task) discard() {
 	if t.ownsPart() {

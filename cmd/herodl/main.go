@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -20,7 +19,9 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/gofrs/flock"
+	"golang.org/x/term"
 	"herodl/internal/proxy"
+	"herodl/internal/resolve"
 	"herodl/internal/store"
 	"herodl/internal/traffic"
 	"herodl/internal/transfer"
@@ -73,7 +74,7 @@ type app struct {
 
 func (a *app) options() transfer.Options {
 	m := a.meter
-	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit, Client: a.cfg.Proxy.Client, Traffic: func(id int, n int64) { m.Add(id, n, 0) }}
+	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit, Client: a.cfg.Proxy.Client, Refresh: refresh, Traffic: func(id int, n int64) { m.Add(id, n, 0) }}
 }
 func (a *app) load() error {
 	base := os.Getenv("HERODL_CONFIG")
@@ -151,6 +152,7 @@ func run(args []string) (result error) {
 			jobs := a.q.Jobs()
 			for i := range jobs {
 				jobs[i].URL = ""
+				jobs[i].Source = ""
 				jobs[i].Proxy = ""
 			}
 			return json.NewEncoder(os.Stdout).Encode(jobs)
@@ -188,7 +190,17 @@ func run(args []string) (result error) {
 		if err := validateProxy(a.cfg.Proxy, r.Proxy); err != nil {
 			return err
 		}
-		requests, err := prepare(input, a.cfg.Dir, *name, r)
+		requests, err := prepare(ctx, input, a.cfg, *name, r, "")
+		if errors.Is(err, resolve.ErrPassword) && term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprint(os.Stderr, "Folder password: ")
+			pass, e := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			if e != nil {
+				return e
+			}
+			requests, err = prepare(ctx, input, a.cfg, *name, r, string(pass))
+			clear(pass)
+		}
 		if err != nil {
 			return err
 		}
@@ -320,29 +332,49 @@ func filename(s string) string {
 	}
 	return s
 }
-func prepare(input []string, dir, name string, r transfer.Request) ([]transfer.Request, error) {
+func prepare(ctx context.Context, input []string, cfg settings, name string, base transfer.Request, password string) ([]transfer.Request, error) {
 	urls, err := sources(input)
 	if err != nil {
 		return nil, err
 	}
-	if len(urls) > 1 && (name != "" || r.SHA256 != "") {
-		return nil, errors.New("--name and --sha256 require one file")
+	client, err := cfg.Proxy.Client(base.Proxy)
+	if err != nil {
+		return nil, err
 	}
+	defer client.CloseIdleConnections()
+	resolver := resolve.New(ctx, client, password)
 	var out []transfer.Request
 	for _, raw := range urls {
-		u, err := url.Parse(raw)
+		files, err := resolver.Resolve(raw)
 		if err != nil {
-			return nil, errors.New("invalid URL")
-		}
-		n := name
-		if n == "" {
-			n = path.Base(u.Path)
-		}
-		r.URL, r.Path = raw, filepath.Join(dir, filename(n))
-		if err := r.Validate(); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		if (len(urls) > 1 || len(files) > 1) && (name != "" || base.SHA256 != "") {
+			return nil, errors.New("--name and --sha256 require one file")
+		}
+		for _, file := range files {
+			r := base
+			n := file.Name
+			if name != "" {
+				n = name
+			}
+			if r.SHA256 == "" {
+				r.SHA256 = file.SHA256
+			} else if file.SHA256 != "" && !strings.EqualFold(file.SHA256, r.SHA256) {
+				return nil, errors.New("conflicting checksums")
+			}
+			r.URL, r.Path, r.Size, r.Headers = file.URL, filepath.Join(cfg.Dir, filename(n)), file.Size, file.Headers
+			if file.URL != strings.SplitN(raw, "#", 2)[0] || len(file.Headers) > 0 {
+				r.Source, r.SourceName = raw, file.Name
+				if r.Headers == nil {
+					r.Headers = make(map[string][]string)
+				}
+			}
+			if err := r.Validate(); err != nil {
+				return nil, err
+			}
+			out = append(out, r)
+		}
 	}
 	return out, nil
 }

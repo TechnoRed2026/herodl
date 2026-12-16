@@ -1,0 +1,13 @@
+{
+  "status": "ok",
+  "metadata": {"page": 2, "totalPages": 2},
+  "data": {
+    "type": "folder",
+    "children": {
+      "third": {
+        "type": "file", "name": "..\\..\\third.txt",
+        "link": "https://store3.gofile.io/download/web/third/third.txt"
+      }
+    }
+  }
+}

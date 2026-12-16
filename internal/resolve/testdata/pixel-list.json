@@ -1,0 +1,8 @@
+{
+  "id": "group",
+  "title": "Public files",
+  "files": [
+    {"id": "001", "name": "one.bin", "size": 0},
+    {"id": "002", "name": "folder/two.bin", "size": 110}
+  ]
+}

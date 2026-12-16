@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "data": {
+    "type": "folder",
+    "children": {
+      "file": {
+        "type": "file", "name": "disk.img", "size": 1099511627776,
+        "sha256": "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+        "link": "https://store2.gofile.io/download/web/file/disk.img?key=public",
+        "headers": {"Authorization": "ignore", "Cookie": "ignore"}
+      }
+    }
+  }
+}

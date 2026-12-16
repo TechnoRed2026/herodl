@@ -75,6 +75,9 @@ func (m *model) footer() (string, []hit) {
 	if m.page == "cancel" {
 		items = []string{"y Cancel transfer", "n Keep"}
 	}
+	if m.page == "files" {
+		items = []string{"space Toggle", "a All", "enter Add", "esc Back"}
+	}
 	if m.field != "" {
 		items = []string{"enter Apply", "esc Back"}
 	}
@@ -186,6 +189,8 @@ func at(lines []string, i int) string {
 func (m *model) screen() []string {
 	t := m.theme()
 	switch m.page {
+	case "files":
+		return m.checklist()
 	case "cancel":
 		return []string{color(t.Yellow, "Cancel download and remove partial data?"), clean(filepath.Base(m.job().Path))}
 	case "help":

@@ -11,6 +11,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"herodl/internal/resolve"
 	"herodl/internal/transfer"
 )
 
@@ -20,10 +21,13 @@ type notice struct {
 	err  error
 }
 type filesMsg struct {
-	files []transfer.Request
-	err   error
+	files  []transfer.Request
+	err    error
+	source string
 }
 type model struct {
+	pick                        selection
+	pending                     string
 	a                           *app
 	ctx                         context.Context
 	ascii                       bool
@@ -97,7 +101,11 @@ func (m *model) edit(field, value string) tea.Cmd {
 	return m.input.Focus()
 }
 func (m *model) prepare(raw string, clip bool) tea.Cmd {
+	return m.resolve(raw, clip, "")
+}
+func (m *model) resolve(raw string, clip bool, password string) tea.Cmd {
 	cfg := m.a.cfg
+	ctx := m.ctx
 	m.status = "Reading sources..."
 	return func() tea.Msg {
 		if clip {
@@ -107,8 +115,8 @@ func (m *model) prepare(raw string, clip bool) tea.Cmd {
 			}
 			raw = s
 		}
-		files, err := prepare([]string{raw}, cfg.Dir, "", transfer.Request{Segments: cfg.Segments})
-		return filesMsg{files, err}
+		files, err := prepare(ctx, []string{raw}, cfg, "", transfer.Request{Segments: cfg.Segments}, password)
+		return filesMsg{files, err, raw}
 	}
 }
 func (m *model) enqueue(files []transfer.Request) tea.Cmd {
@@ -155,8 +163,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = clean(x.text)
 		}
 	case filesMsg:
-		if x.err != nil {
+		if errors.Is(x.err, resolve.ErrPassword) {
+			m.pending = x.source
+			cmd = m.edit("folder password", "")
+			m.input.EchoMode = textinput.EchoPassword
+			m.input.EchoCharacter = '*'
+		} else if x.err != nil {
 			m.status = clean(x.err.Error())
+		} else if len(x.files) > 1 {
+			m.page, m.status = "files", ""
+			m.pick = selection{files: x.files, chosen: make([]bool, len(x.files))}
+			for i := range m.pick.chosen {
+				m.pick.chosen[i] = true
+			}
 		} else {
 			cmd = m.enqueue(x.files)
 		}
@@ -202,6 +221,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.field = ""
 				if f == "add" {
 					cmd = m.prepare(value, false)
+				} else if f == "folder password" {
+					m.input.Reset()
+					cmd = m.resolve(m.pending, false, value)
+					m.pending = ""
 				} else {
 					cmd = m.act(f, value)
 				}
@@ -221,6 +244,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 func (m *model) key(k string) tea.Cmd {
+	if m.page == "files" {
+		return m.choose(k)
+	}
 	if m.page == "cancel" {
 		switch k {
 		case "y":

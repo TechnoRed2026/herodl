@@ -1,0 +1,15 @@
+{
+  "status": "ok",
+  "metadata": {"page": 1, "totalPages": 2},
+  "data": {
+    "type": "folder", "public": true, "passwordStatus": "passwordOk",
+    "childrenCount": 3,
+    "children": {
+      "first": {
+        "type": "file", "name": "zeta.zip", "size": 0,
+        "link": "https://store1.gofile.io/download/web/first/zeta.zip"
+      },
+      "child-2": {"type": "folder", "name": "archive", "childrenCount": 1}
+    }
+  }
+}

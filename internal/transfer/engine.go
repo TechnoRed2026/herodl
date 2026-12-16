@@ -24,9 +24,18 @@ import (
 
 type Request struct {
 	URL, Path, SHA256, Proxy string
+	Source, SourceName       string      `json:",omitempty"`
+	Size                     int64       `json:",omitempty"`
 	Headers                  http.Header `json:"-"`
 	Segments                 int
 	Limit                    int64
+}
+
+func (r Request) key() string {
+	if r.Source != "" {
+		return key(r.Source + "\x00" + r.SourceName)
+	}
+	return key(r.URL)
 }
 
 type Progress struct{ Done, Total, Delta int64 }
@@ -179,7 +188,7 @@ func validator(h http.Header) string {
 
 func key(raw string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) }
 func (e Engine) probe(ctx context.Context, r Request) (state, error) {
-	s := state{Key: key(r.URL), Digest: r.SHA256, Size: -1}
+	s := state{Key: r.key(), Digest: r.SHA256, Size: -1}
 	err := retry(ctx, func() error {
 		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
@@ -188,6 +197,9 @@ func (e Engine) probe(ctx context.Context, r Request) (state, error) {
 			return err
 		}
 		defer res.Body.Close()
+		if r.Source != "" && strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html") && !strings.HasSuffix(strings.ToLower(r.SourceName), ".html") {
+			return permanent{errors.New("host returned a web page; open the share in a browser and paste the direct link")}
+		}
 		switch res.StatusCode {
 		case 206:
 			size, err := strconv.ParseInt(strings.TrimPrefix(res.Header.Get("Content-Range"), "bytes 0-0/"), 10, 64)
@@ -202,6 +214,9 @@ func (e Engine) probe(ctx context.Context, r Request) (state, error) {
 			return permanent{fmt.Errorf("unexpected response: %s", res.Status)}
 		}
 		s.Validator = validator(res.Header)
+		if r.Size > 0 && s.Size >= 0 && r.Size != s.Size {
+			return permanent{errors.New("file size differs from listing; reopen the share")}
+		}
 		if s.Digest == "" {
 			s.Digest = checksum(res.Header, res.StatusCode == 200)
 		}

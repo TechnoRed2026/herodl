@@ -92,7 +92,7 @@ func TestTrafficControls(t *testing.T) {
 	clickLabel(t, m, "now")
 	view := ansi.Strip(m.View())
 	if m.page != "traffic" || !strings.Contains(view, "1h average") || !strings.Contains(view, "Peak") ||
-		!strings.Contains(view, "20.0MiB/s") || !strings.Contains(view, "300.0KiB/s") {
+		!strings.Contains(view, "20.0 MiB/s") || !strings.Contains(view, "300.0 KiB/s") {
 		t.Fatalf("missing expanded statistics:\n%s", view)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})

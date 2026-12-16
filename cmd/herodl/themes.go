@@ -70,3 +70,12 @@ func themeByName(n string) Theme {
 	}
 	return themes[0]
 }
+
+// Chrome stays neutral. Accent colors are reserved for data, selection and
+// state, so every theme keeps the same visual hierarchy.
+func (t Theme) surface() string { return mix(t.BG, t.FG, .06) } // bars
+func (t Theme) track() string   { return mix(t.BG, t.FG, .13) } // empty progress
+func (t Theme) faint() string   { return mix(t.BG, t.FG, .46) } // column titles, hints
+func (t Theme) accent() string  { return mix(t.A2, t.FG, .22) } // keys and focus
+func (t Theme) pill() string    { return mix(t.BG, t.A2, .34) } // active tab
+func (t Theme) lift() string    { return mix(t.surface(), t.FG, .10) }

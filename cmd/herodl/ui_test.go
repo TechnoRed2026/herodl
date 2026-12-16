@@ -217,7 +217,7 @@ func TestEmptyQueueAndComposer(t *testing.T) {
 	m := testModel(t)
 	m.jobs = nil
 	view := ansi.Strip(m.View())
-	for _, s := range []string{"Pause", "Cancel", "Traffic", "0B/s"} {
+	for _, s := range []string{"Pause", "Cancel", "Traffic", "0 B/s"} {
 		if strings.Contains(view, s) {
 			t.Errorf("idle screen shows %q", s)
 		}
@@ -255,9 +255,17 @@ func TestMouseTargetsFollowLayout(t *testing.T) {
 		}
 	}
 	m.a.cfg.Layout = "split"
-	clickLabel(t, m, "Traffic")
+	clickLabel(t, m, "5m")
 	if m.window != 1 {
-		t.Fatal("traffic title didn't change window")
+		t.Fatal("range pill didn't change window")
+	}
+	clickLabel(t, m, "Traffic")
+	if m.page != "traffic" {
+		t.Fatal("traffic tab didn't open")
+	}
+	clickLabel(t, m, "Downloads")
+	if m.page != "" {
+		t.Fatal("downloads tab didn't return")
 	}
 	clickLabel(t, m, "Settings")
 	m.Update(tea.WindowSizeMsg{Width: 54, Height: 11})

@@ -417,7 +417,41 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, cmd
 }
+
+// goTab opens one of the pages in the top bar.
+func (m *model) goTab(i int) tea.Cmd {
+	m.scroll = 0
+	switch i {
+	case 0:
+		m.page = ""
+	case 1:
+		m.page, m.status = "traffic", ""
+	case 2:
+		if !m.a.cfg.Accepted {
+			m.page = "license"
+			return nil
+		}
+		return m.openSpeed()
+	case 3:
+		m.page = "settings"
+		return func() tea.Msg { return fontsMsg(setup.Fonts()) }
+	}
+	return nil
+}
+
 func (m *model) key(k string) tea.Cmd {
+	if m.page != "cancel" && m.page != "files" {
+		switch k {
+		case "1", "2", "3", "4":
+			return m.goTab(int(k[0] - '1'))
+		case "tab", "shift+tab":
+			i := max(0, tabOf(m.page)) + 1
+			if k == "shift+tab" {
+				i += len(tabs) - 2
+			}
+			return m.goTab(i % len(tabs))
+		}
+	}
 	if m.page == "" || m.page == "traffic" {
 		switch k {
 		case "g":

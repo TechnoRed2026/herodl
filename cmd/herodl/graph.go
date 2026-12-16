@@ -28,13 +28,13 @@ func (s *screen) readings(w, window int) traffic.View {
 
 func (s *screen) graphHeader(x, y, w int) string {
 	t := s.t
-	title := s.icon("\uf201  ", "") + "Traffic"
+	title := "Traffic"
 	toggle := s.icon(" \uf065 ", " + ")
 	if s.page == "traffic" {
 		toggle = s.icon(" \uf066 ", " - ")
 	}
 	if s.target(hit{x + w - 3, y, 3, 1, "G", 0}) {
-		toggle = bold(t.A3, toggle)
+		toggle = bold(t.FG, toggle)
 	} else {
 		toggle = t.dim(toggle)
 	}
@@ -42,7 +42,7 @@ func (s *screen) graphHeader(x, y, w int) string {
 	for _, span := range graphWindows {
 		pos -= len(span.name) + 2
 	}
-	s.target(hit{x, y, pos - x, 1, "g", 0})
+	s.target(hit{x, y, pos - x, 1, "G", 0})
 	var tabs string
 	for i, span := range graphWindows {
 		label := " " + span.name + " "
@@ -52,9 +52,9 @@ func (s *screen) graphHeader(x, y, w int) string {
 		case i == s.window && lipgloss.ColorProfile() == termenv.Ascii:
 			tabs += "[" + span.name + "]"
 		case i == s.window:
-			tabs += fill(t.A3, t.BG, label)
+			tabs += fill(t.pill(), t.FG, bold(t.FG, label))
 		case hover:
-			tabs += fill(t.Selection, t.FG, label)
+			tabs += fill(t.lift(), t.FG, label)
 		default:
 			tabs += t.dim(label)
 		}
@@ -66,14 +66,15 @@ func (s *screen) rates(v traffic.View, w int) string {
 	t := s.t
 	down, up := rate(float64(v.Current.Down)), rate(float64(v.Current.Up))
 	d, u := s.icon("↓ ", ""), s.icon("↑ ", "")
+	dl, ul := "", ""
 	if w >= 48 {
-		d, u = d+"Download  ", u+"Upload  "
+		dl, ul = "Download  ", "Upload  "
 	} else if w >= 38 {
-		d, u = d+"Down ", u+"Up "
+		dl, ul = "Down ", "Up "
 	} else if s.ascii {
 		d, u = "D ", "U "
 	}
-	return pair(color(t.A3, d)+bold(t.A3, down), color(t.A1, u)+bold(t.A1, up), w)
+	return pair(color(t.A3, d)+t.dim(dl)+bold(t.A3, down), color(t.A1, u)+t.dim(ul)+bold(t.A1, up), w)
 }
 
 // Round up to a readable tick, so tiny fluctuations don't rescale every frame.
@@ -208,18 +209,31 @@ func (s *screen) trace(l lane, h, window int) []string {
 		hue, arrow = t.A1, s.icon("↑", "U")
 	}
 	top := scale(traffic.Peak(l.values))
-	grid := raster(l.values, top, h, l.up && l.mirrored)
-	shading := !s.ascii && !l.mini && lipgloss.ColorProfile() <= termenv.ANSI256
+	inverted := l.up && l.mirrored
+	grid := raster(l.values, top, h, inverted)
+	// The area under the line is a tinted background that fades toward the
+	// baseline, so the trace reads as one smooth shape instead of dotted fill.
+	area := !s.ascii && !l.mini && lipgloss.ColorProfile() <= termenv.ANSI256
 	w := len(grid[0])
-	ticks := make([]bool, w)
-	for _, x := range timeTicks(w, window) {
-		ticks[x] = true
+	crest := make([]int, w)
+	for x := range crest {
+		crest[x] = -1
+		for i := 0; i < h; i++ {
+			y := i
+			if inverted {
+				y = h - 1 - i
+			}
+			if grid[y][x] != 0 {
+				crest[x] = y
+				break
+			}
+		}
 	}
 	lines := make([]string, h)
-	guide, edge := mix(t.BG, t.FG, .22), t.edge()
+	edge := t.edge()
 	for y, cells := range grid {
 		level := h - 1 - y
-		if l.up && l.mirrored {
+		if inverted {
 			level = y
 		}
 		var line strings.Builder
@@ -236,33 +250,49 @@ func (s *screen) trace(l lane, h, window int) []string {
 			}
 			line.WriteString(strings.Repeat(" ", max(0, gutter-2-lipgloss.Width(text))) + text + " " + color(edge, joint))
 		}
-		shade := mix(t.BG, hue, .08+.13*float64(level)/float64(h))
 		var run strings.Builder
-		ink := ""
-		for x, mask := range cells {
-			glyph, fg := ' ', guide
+		ink, back := "", ""
+		flush := func() {
+			if run.Len() == 0 {
+				return
+			}
 			switch {
-			case mask != 0:
+			case back != "":
+				line.WriteString(fill(back, ink, run.String()))
+			default:
+				line.WriteString(color(ink, run.String()))
+			}
+			run.Reset()
+		}
+		for x, mask := range cells {
+			glyph, fg, bg := ' ', t.FG, ""
+			if mask != 0 {
 				glyph, fg = rune(0x2800)+rune(mask), hue
 				if s.ascii {
 					glyph = asciiStroke(mask)
 				}
-			case shading && l.values[x*2] > top*float64(level+1)/float64(h):
-				glyph, fg = '⣿', shade
-			case !l.mini && (ticks[x] || middle && x%2 == 0):
-				glyph = '·'
-				if s.ascii {
-					glyph = '.'
+			}
+			if area && crest[x] >= 0 && (l.values[2*x] > 0 || l.values[2*x+1] > 0) {
+				d := y - crest[x]
+				if inverted {
+					d = crest[x] - y
+				}
+				if d >= 0 {
+					alpha := .17 - .12*float64(d)/float64(h)
+					if d == 0 {
+						alpha *= .55
+					}
+					bg = mix(t.BG, hue, alpha)
 				}
 			}
-			if ink != fg && run.Len() > 0 {
-				line.WriteString(color(ink, run.String()))
-				run.Reset()
+			if fg != ink || bg != back {
+				flush()
+				ink, back = fg, bg
 			}
 			run.WriteRune(glyph)
-			ink = fg
 		}
-		lines[y] = line.String() + color(ink, run.String())
+		flush()
+		lines[y] = line.String()
 	}
 	return lines
 }
@@ -317,23 +347,26 @@ func (s *screen) graph(v traffic.View, h, window int) []string {
 }
 
 func (s *screen) trafficView() {
-	t, w, h := s.t, s.w-2, s.bottom-s.top
+	t, px := s.t, s.px
+	w, h := s.w-2*px, s.bottom-s.top
 	v := s.readings(w, s.window)
-	s.lines[s.top] = " " + s.graphHeader(1, s.top, w)
+	pad := strings.Repeat(" ", px)
+	s.lines[s.top] = pad + s.graphHeader(px, s.top, w)
 	y, end := s.top+1, s.bottom
 	if h >= 12 {
 		y++
 	}
 	if h >= 11 && w >= 42 {
-		end -= 3
-		row := func(label string, down, up float64) string {
-			return " " + fit(t.dim(label), 14) + color(t.A3, s.icon("↓ ", "D ")+fit(rate(down), 12)) + color(t.A1, s.icon("↑ ", "U ")+rate(up))
+		end -= 4
+		row := func(label, down, up string) string {
+			return pad + t.dim(fit(label, 14)) + rpad(color(t.A3, s.icon("↓ ", "D ")+down), 14) + "   " + color(t.A1, s.icon("↑ ", "U ")+up)
 		}
-		s.lines[end+1] = row(graphWindows[s.window].name+" average", v.Average, v.UpAverage)
-		s.lines[end+2] = row("Peak", float64(v.Peak.Down), float64(v.Peak.Up))
+		s.lines[end+1] = row(graphWindows[s.window].name+" average", rate(v.Average), rate(v.UpAverage))
+		s.lines[end+2] = row("Peak", rate(float64(v.Peak.Down)), rate(float64(v.Peak.Up)))
+		s.lines[end+3] = row("Today", qty(float64(v.Today.Down)), qty(float64(v.Today.Up)))
 	}
 	for i, line := range s.graph(v, end-y, s.window) {
-		s.lines[y+i] = " " + line
+		s.lines[y+i] = pad + line
 	}
-	s.lines[s.noticeRow] = " " + t.dim("Today  ") + color(t.A3, s.icon("↓ ", "D ")+qty(float64(v.Today.Down))) + "  " + color(t.A1, s.icon("↑ ", "U ")+qty(float64(v.Today.Up)))
+	s.statusRow("", "")
 }

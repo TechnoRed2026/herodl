@@ -24,7 +24,7 @@ herodl update
 
 Open a new terminal and run `herodl`. Use `herodl --no-icons` for ASCII controls and graphs. For icons, run `herodl font` and select JetBrainsMono Nerd Font in your terminal. `herodl font --list` checks installed families.
 
-![HeroDL split view showing a sample queue, live traffic and selected file](docs/transfers.png)
+![HeroDL split view with a downloads table, live traffic graph and selected file details; simulated render of sample data](docs/transfers.png)
 
 [Full-screen traffic](docs/traffic.png) · [New download](docs/start.png) · [Light theme preview](docs/themes.png)
 
@@ -95,6 +95,7 @@ Click rows or footer controls, or use the keyboard:
 | `n` / `f` | Rename / change destination folder |
 | `o` or Enter / `d` | Open completed file / open folder |
 | `b` / `l` / `p` | Segments / byte limit / proxy for a job; pause it first |
+| `1`–`4` / Tab / Shift+Tab | Switch between Downloads, Traffic, Speed test and Settings, or click a tab |
 | `g` | Cycle the graph window, or click `60s`, `5m` or `1h` |
 | `G` / Esc | Toggle full-screen traffic / return to transfers |
 | `s` | Settings, live theme preview, font availability and proxy test |

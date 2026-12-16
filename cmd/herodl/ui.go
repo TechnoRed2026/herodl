@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"herodl/internal/store"
 	"math"
 	"path/filepath"
 	"time"
@@ -26,6 +27,8 @@ type filesMsg struct {
 	source string
 }
 type model struct {
+	speed                       speedPanel
+	saving, dirty               bool
 	pick                        selection
 	pending                     string
 	a                           *app
@@ -38,6 +41,17 @@ type model struct {
 	start, last, saved          time.Time
 	eased                       map[int]float64
 	glide                       float64
+}
+type savedMsg struct{ err error }
+
+func (m *model) persist() tea.Cmd {
+	if m.saving {
+		m.dirty = true
+		return nil
+	}
+	m.saving = true
+	cfg, path := m.a.cfg, filepath.Join(m.a.base, "settings.json")
+	return func() tea.Msg { return savedMsg{store.Write(path, cfg)} }
 }
 
 func dashboard(ctx context.Context, a *app, ascii bool) error {
@@ -151,6 +165,30 @@ func (m *model) act(action, value string) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch x := msg.(type) {
+	case savedMsg:
+		m.saving = false
+		if x.err != nil {
+			m.status = clean(x.err.Error())
+		}
+		if m.dirty {
+			m.dirty = false
+			cmd = m.persist()
+		}
+	case speedMsg:
+		if x.history != nil {
+			m.speed.history = x.history
+		}
+		if x.finished {
+			m.speed.stop = nil
+			m.status = "Test complete"
+		}
+		if x.servers != nil && m.page == "speed" && m.speed.stop == nil {
+			m.page, m.status = "servers", ""
+			m.speed.servers, m.speed.index = x.servers, 0
+		}
+		if x.err != nil {
+			m.status = clean(x.err.Error())
+		}
 	case tea.WindowSizeMsg:
 		m.w, m.h = x.Width, x.Height
 		m.input.Width = max(5, m.w-9)
@@ -244,6 +282,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 func (m *model) key(k string) tea.Cmd {
+	if m.page == "speed" || m.page == "servers" || m.page == "license" {
+		return m.speedKey(k)
+	}
 	if m.page == "files" {
 		return m.choose(k)
 	}
@@ -282,6 +323,12 @@ func (m *model) key(k string) tea.Cmd {
 		return m.prepare("", true)
 	case "g":
 		m.window = (m.window + 1) % 3
+	case "t":
+		if !m.a.cfg.Accepted {
+			m.page = "license"
+			return nil
+		}
+		return m.openSpeed()
 	case "esc":
 		m.status = ""
 	default:

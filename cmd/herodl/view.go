@@ -68,7 +68,7 @@ type hit struct {
 
 func (m *model) footer() (string, []hit) {
 	t := m.theme()
-	items := []string{"a Add", "v Paste", "space Pause", "g Window", "? Help", "q Quit", "x Cancel"}
+	items := []string{"a Add", "v Paste", "space Pause", "t Speed", "g Window", "? Help", "q Quit", "x Cancel"}
 	if m.page != "" {
 		items = []string{"esc Back"}
 	}
@@ -77,6 +77,18 @@ func (m *model) footer() (string, []hit) {
 	}
 	if m.page == "files" {
 		items = []string{"space Toggle", "a All", "enter Add", "esc Back"}
+	}
+	if m.page == "license" {
+		items = []string{"y Accept", "n Back"}
+	}
+	if m.page == "speed" {
+		items = []string{"enter Run", "s Server", "e Export CSV", "esc Back"}
+		if m.speed.stop != nil {
+			items = []string{"esc Stop"}
+		}
+	}
+	if m.page == "servers" {
+		items = []string{"enter Select", "esc Back"}
 	}
 	if m.field != "" {
 		items = []string{"enter Apply", "esc Back"}
@@ -189,6 +201,8 @@ func at(lines []string, i int) string {
 func (m *model) screen() []string {
 	t := m.theme()
 	switch m.page {
+	case "speed", "servers", "license":
+		return m.speedView()
 	case "files":
 		return m.checklist()
 	case "cancel":

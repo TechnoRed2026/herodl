@@ -36,6 +36,7 @@ const usage = `HeroDL
   herodl run | list [--json]
   herodl pause|resume|cancel|retry|open|show ID
   herodl rename|folder ID VALUE
+  herodl speed [--servers | --server-id ID | --csv | --history] [--accept]
   flags: --dir DIR --name FILE --segments N --jobs N --limit BPS
          --global-limit BPS --sha256 HEX --clipboard --proxy NAME
   herodl proxy list | test [NAME] | use NAME | add NAME URL | bypass HOSTS`
@@ -56,6 +57,8 @@ func clean(s string) string {
 }
 
 type settings struct {
+	SpeedID    string       `json:"speed_server"`
+	Accepted   bool         `json:"speed_notice_accepted"`
 	Dir        string       `json:"folder"`
 	Segments   int          `json:"segments"`
 	Jobs       int          `json:"concurrent"`
@@ -143,6 +146,8 @@ func run(args []string) (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	switch cmd {
+	case "speed":
+		return a.speedCommand(ctx, args)
 	case "proxy":
 		return a.proxyCommand(ctx, args)
 	case "tui", "--no-icons":

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"herodl/internal/resolve"
+	"herodl/internal/setup"
 	"herodl/internal/transfer"
 )
 
@@ -73,7 +74,20 @@ func (m *model) tick() tea.Cmd {
 	}
 	return tea.Tick(delay, func(t time.Time) tea.Msg { return frame(t) })
 }
-func (m *model) Init() tea.Cmd { return m.tick() }
+
+type updateMsg string
+
+func (m *model) Init() tea.Cmd {
+	p := m.a.cfg.Proxy
+	return tea.Batch(m.tick(), func() tea.Msg {
+		client, err := p.Client("")
+		if err != nil {
+			return updateMsg("proxy unavailable")
+		}
+		defer client.CloseIdleConnections()
+		return updateMsg(setup.Check(client, version, build))
+	})
+}
 func approach(cur, target, rate, dt float64) float64 {
 	return cur + (target-cur)*(1-math.Exp(-rate*dt))
 }
@@ -165,6 +179,8 @@ func (m *model) act(action, value string) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch x := msg.(type) {
+	case updateMsg:
+		m.update = string(x)
 	case savedMsg:
 		m.saving = false
 		if x.err != nil {

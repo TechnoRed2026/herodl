@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 	"herodl/internal/proxy"
 	"herodl/internal/resolve"
+	"herodl/internal/setup"
 	"herodl/internal/store"
 	"herodl/internal/traffic"
 	"herodl/internal/transfer"
@@ -37,6 +38,7 @@ const usage = `HeroDL
   herodl pause|resume|cancel|retry|open|show ID
   herodl rename|folder ID VALUE
   herodl speed [--servers | --server-id ID | --csv | --history] [--accept]
+  herodl install | update [--source | --release] | font [--list]
   flags: --dir DIR --name FILE --segments N --jobs N --limit BPS
          --global-limit BPS --sha256 HEX --clipboard --proxy NAME
   herodl proxy list | test [NAME] | use NAME | add NAME URL | bypass HOSTS`
@@ -119,6 +121,14 @@ func run(args []string) (result error) {
 	a := &app{}
 	if err := a.load(); err != nil {
 		return err
+	}
+	if cmd == "install" || cmd == "update" || cmd == "font" {
+		client, err := a.cfg.Proxy.Client("")
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+		return setup.Run(cmd, args, client)
 	}
 	lock := flock.New(filepath.Join(a.base, "queue.lock"))
 	ok, err := lock.TryLock()

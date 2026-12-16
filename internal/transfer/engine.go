@@ -93,6 +93,35 @@ func (s state) valid(want state, length int64) bool {
 	return next == s.Size
 }
 
+// Split only missing bytes. Each span retains the prefix already on disk.
+func (s *state) splitRemaining(segments int) {
+	active := 0
+	for _, p := range s.Parts {
+		if p.Next < p.End {
+			active++
+		}
+	}
+	for active < segments && len(s.Parts) < 32 {
+		largest := 0
+		for i, p := range s.Parts {
+			if p.End-p.Next > s.Parts[largest].End-s.Parts[largest].Next {
+				largest = i
+			}
+		}
+		p := &s.Parts[largest]
+		if p.End-p.Next < 2 {
+			break
+		}
+		end := p.End
+		p.End = p.Next + (end-p.Next)/2
+		tail := span{p.End, p.End, end}
+		s.Parts = append(s.Parts, span{})
+		copy(s.Parts[largest+2:], s.Parts[largest+1:])
+		s.Parts[largest+1] = tail
+		active++
+	}
+}
+
 func Partial(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".herodl.part")
 }
@@ -187,16 +216,30 @@ func validator(h http.Header) string {
 }
 
 func key(raw string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) }
-func (e Engine) probe(ctx context.Context, r Request) (state, error) {
+
+type fullResponse struct {
+	*http.Response
+	cancel context.CancelFunc
+}
+
+func (e Engine) probe(ctx context.Context, r Request) (state, *fullResponse, error) {
 	s := state{Key: r.key(), Digest: r.SHA256, Size: -1}
+	var full *fullResponse
 	err := retry(ctx, func() error {
-		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		defer cancel()
-		res, err := e.get(ctx, r, "0-0", "")
+		attempt, cancel := context.WithCancel(ctx)
+		timer := time.AfterFunc(25*time.Second, cancel)
+		res, err := e.get(attempt, r, "0-0", "")
+		timer.Stop()
 		if err != nil {
+			cancel()
 			return err
 		}
-		defer res.Body.Close()
+		defer func() {
+			if full == nil {
+				res.Body.Close()
+				cancel()
+			}
+		}()
 		if r.Source != "" && strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html") && !strings.HasSuffix(strings.ToLower(r.SourceName), ".html") {
 			return permanent{errors.New("host returned a web page; open the share in a browser and paste the direct link")}
 		}
@@ -220,9 +263,14 @@ func (e Engine) probe(ctx context.Context, r Request) (state, error) {
 		if s.Digest == "" {
 			s.Digest = checksum(res.Header, res.StatusCode == 200)
 		}
+		// A server ignoring Range already sent the whole file. A second
+		// request could consume a one-time URL or start a second transfer.
+		if res.StatusCode == http.StatusOK {
+			full = &fullResponse{res, cancel}
+		}
 		return nil
 	})
-	return s, err
+	return s, full, err
 }
 
 func (e Engine) Download(ctx context.Context, r Request) error {
@@ -244,9 +292,13 @@ func (e Engine) Download(ctx context.Context, r Request) error {
 	if err := os.MkdirAll(filepath.Dir(r.Path), 0755); err != nil {
 		return err
 	}
-	s, err := e.probe(ctx, r)
+	s, full, err := e.probe(ctx, r)
 	if err != nil {
 		return err
+	}
+	if full != nil {
+		defer full.cancel()
+		defer full.Body.Close()
 	}
 	part := Partial(r.Path)
 	side := part + ".json"
@@ -262,6 +314,7 @@ func (e Engine) Download(ctx context.Context, r Request) error {
 		flags = os.O_RDWR
 		if prev.valid(s, st.Size()) {
 			s = prev
+			s.splitRemaining(r.Segments)
 		}
 	}
 	if len(s.Parts) == 0 {
@@ -287,7 +340,7 @@ func (e Engine) Download(ctx context.Context, r Request) error {
 	if err = store.Write(side, s); err != nil {
 		return err
 	}
-	if err = e.run(ctx, r, &s, f, side); err != nil {
+	if err = e.run(ctx, r, &s, f, side, full); err != nil {
 		return err
 	}
 	if s.Digest != "" {
@@ -334,7 +387,7 @@ func (r contextReader) Read(b []byte) (int, error) {
 	return r.Reader.Read(b)
 }
 
-func (e Engine) run(parent context.Context, r Request, s *state, f *os.File, side string) error {
+func (e Engine) run(parent context.Context, r Request, s *state, f *os.File, side string, full *fullResponse) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	local := Limit(r.Limit)
@@ -373,6 +426,7 @@ func (e Engine) run(parent context.Context, r Request, s *state, f *os.File, sid
 			}
 		}
 	}()
+	slots := make(chan struct{}, r.Segments)
 	for i := range s.Parts {
 		p := &s.Parts[i]
 		if s.Ranges && p.End == p.Next {
@@ -381,6 +435,13 @@ func (e Engine) run(parent context.Context, r Request, s *state, f *os.File, sid
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+			first := full
 			err := retry(ctx, func() error {
 				attempt, abort := context.WithCancel(ctx)
 				defer abort()
@@ -398,11 +459,19 @@ func (e Engine) run(parent context.Context, r Request, s *state, f *os.File, sid
 						return permanent{err}
 					}
 				}
-				res, err := e.get(attempt, r, rng, tag)
-				if err != nil {
-					return err
+				var res *http.Response
+				if first != nil {
+					res = first.Response
+					context.AfterFunc(attempt, first.cancel)
+					first = nil
+				} else {
+					var err error
+					res, err = e.get(attempt, r, rng, tag)
+					if err != nil {
+						return err
+					}
+					defer res.Body.Close()
 				}
-				defer res.Body.Close()
 				if s.Ranges {
 					if res.StatusCode != 206 || res.Header.Get("Content-Range") != fmt.Sprintf("bytes %s/%d", rng, s.Size) || (tag != "" && validator(res.Header) != "" && validator(res.Header) != tag) {
 						return permanent{errors.New("file or byte range changed; retry to recheck the source")}

@@ -55,9 +55,13 @@ func TestSegmentsRetry(t *testing.T) {
 func TestResumeAfterRestart(t *testing.T) {
 	data := bytes.Repeat([]byte("resume"), 20000)
 	var restarted atomic.Bool
+	var resumedRequests atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if restarted.Load() && strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") && r.Header.Get("Range") != "bytes=0-0" {
-			t.Error("download restarted at 0")
+		if restarted.Load() && r.Header.Get("Range") != "bytes=0-0" {
+			resumedRequests.Add(1)
+			if strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
+				t.Error("download restarted at 0")
+			}
 		}
 		http.ServeContent(w, r, "file", time.Time{}, bytes.NewReader(data))
 	}))
@@ -74,8 +78,12 @@ func TestResumeAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.Store(true)
+	r.Segments = 3
 	if err := (Engine{}).Download(t.Context(), r); err != nil {
 		t.Fatal(err)
+	}
+	if resumedRequests.Load() != 3 {
+		t.Fatal("new segment count not applied", resumedRequests.Load())
 	}
 	got, err := os.ReadFile(r.Path)
 	if err != nil || !bytes.Equal(data, got) {
@@ -85,7 +93,11 @@ func TestResumeAfterRestart(t *testing.T) {
 
 func TestFallbackAndChecksum(t *testing.T) {
 	for _, bad := range []bool{false, true} {
+		var requests atomic.Int32
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requests.Add(1) > 1 {
+				t.Error("single-use link requested twice")
+			}
 			if bad {
 				w.Header().Set("X-Checksum-Sha256", strings.Repeat("0", 64))
 			}
@@ -100,6 +112,29 @@ func TestFallbackAndChecksum(t *testing.T) {
 		if got, err := os.ReadFile(r.Path); bad && !os.IsNotExist(err) || !bad && string(got) != "no ranges" {
 			t.Fatal("bad publication")
 		}
+	}
+}
+
+func TestFallbackRetriesFromZero(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "6")
+		if calls.Add(1) == 1 {
+			fmt.Fprint(w, "old")
+			return
+		}
+		if r.Header.Get("Range") != "" {
+			t.Error("fallback retry sent Range")
+		}
+		fmt.Fprint(w, "second")
+	}))
+	defer s.Close()
+	r := Request{URL: s.URL, Path: filepath.Join(t.TempDir(), "retry")}
+	if err := (Engine{}).Download(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(r.Path); err != nil || string(got) != "second" {
+		t.Fatal(err, string(got))
 	}
 }
 

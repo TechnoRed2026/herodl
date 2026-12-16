@@ -54,3 +54,26 @@ func TestStrictConfirmation(t *testing.T) {
 		t.Fatal("escape ignored")
 	}
 }
+func TestThemePreviewAndLicense(t *testing.T) {
+	m := testModel(t)
+	m.key("s")
+	m.key("enter")
+	m.key("down")
+	if m.theme().Name != "dracula" {
+		t.Fatal("missing preview")
+	}
+	m.key("esc")
+	if m.theme().Name != "hero" {
+		t.Fatal("saved unconfirmed preview")
+	}
+	m.key("esc")
+	m.key("t")
+	m.key("enter")
+	if m.page != "license" || m.a.cfg.Accepted {
+		t.Fatal("implicit consent")
+	}
+	m.key("n")
+	if m.page != "" {
+		t.Fatal("expected dashboard")
+	}
+}

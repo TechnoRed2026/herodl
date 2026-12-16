@@ -28,6 +28,7 @@ type filesMsg struct {
 	source string
 }
 type model struct {
+	prefs                       preferences
 	speed                       speedPanel
 	saving, dirty               bool
 	pick                        selection
@@ -104,6 +105,13 @@ func (m *model) animate(now time.Time) tea.Cmd {
 	dt := now.Sub(m.last).Seconds()
 	m.last = now
 	if jobs, ok := m.a.q.TryJobs(); ok {
+		if m.a.cfg.Notifications {
+			for i, j := range jobs {
+				if i < len(m.jobs) && j.Status != m.jobs[i].Status && (j.Status == "complete" || j.Status == "failed") {
+					m.status = clean(j.Status + "  " + filepath.Base(j.Path) + "  " + j.Error)
+				}
+			}
+		}
 		m.jobs = jobs
 	}
 	m.selected = max(0, min(m.selected, len(m.jobs)-1))
@@ -179,6 +187,8 @@ func (m *model) act(action, value string) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch x := msg.(type) {
+	case fontsMsg:
+		m.prefs.fonts = x
 	case updateMsg:
 		m.update = string(x)
 	case savedMsg:
@@ -234,14 +244,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.enqueue(x.files)
 		}
 	case tea.MouseMsg:
-		if m.field != "" {
-			break
-		}
 		switch x.Button {
 		case tea.MouseButtonWheelUp:
-			cmd = m.key("up")
+			if m.field == "" {
+				cmd = m.key("up")
+			}
 		case tea.MouseButtonWheelDown:
-			cmd = m.key("down")
+			if m.field == "" {
+				cmd = m.key("down")
+			}
 		case tea.MouseButtonLeft:
 			if x.Action != tea.MouseActionPress {
 				break
@@ -250,10 +261,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				_, buttons := m.footer()
 				for _, b := range buttons {
 					if x.X >= b.from && x.X < b.to {
+						if m.field != "" {
+							key := tea.KeyEnter
+							if b.key == "esc" {
+								key = tea.KeyEsc
+							}
+							return m.Update(tea.KeyMsg{Type: key})
+						}
 						cmd = m.key(b.key)
 						break
 					}
 				}
+			} else if m.field != "" {
+				break
+			} else if m.page == "settings" || m.page == "picker" || m.page == "files" || m.page == "servers" {
+				cmd = m.clickOption(x.Y)
 			} else if m.page == "" {
 				g := m.geometry()
 				i := g.first + (x.Y-3)/g.stride
@@ -273,7 +295,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "enter":
 				f, value := m.field, m.input.Value()
 				m.field = ""
-				if f == "add" {
+				if m.page == "settings" {
+					cmd = m.applySetting(f, value)
+				} else if f == "proxy" && validateProxy(m.a.cfg.Proxy, value) != nil {
+					m.status = "Invalid proxy; use a name, none, or system"
+				} else if f == "add" {
 					cmd = m.prepare(value, false)
 				} else if f == "folder password" {
 					m.input.Reset()
@@ -298,6 +324,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 func (m *model) key(k string) tea.Cmd {
+	if m.page == "settings" || m.page == "picker" {
+		return m.settingsKey(k)
+	}
 	if m.page == "speed" || m.page == "servers" || m.page == "license" {
 		return m.speedKey(k)
 	}
@@ -325,6 +354,11 @@ func (m *model) key(k string) tea.Cmd {
 		return tea.Quit
 	case "?":
 		m.page = "help"
+	case "c":
+		m.page = "changes"
+	case "s":
+		m.page = "settings"
+		return func() tea.Msg { return fontsMsg(setup.Fonts()) }
 	case "up", "k":
 		m.selected = max(0, m.selected-1)
 	case "down", "j":
@@ -353,6 +387,12 @@ func (m *model) key(k string) tea.Cmd {
 			return nil
 		}
 		switch k {
+		case "l":
+			return m.edit("limit", fmt.Sprint(j.Limit))
+		case "b":
+			return m.edit("segments", fmt.Sprint(j.Segments))
+		case "p":
+			return m.edit("proxy", j.Proxy)
 		case " ":
 			if j.Status == "running" || j.Status == "queued" {
 				return m.act("pause", "")

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -306,6 +307,27 @@ func (q *Queue) Action(id int, action, value string) error {
 			continue
 		}
 		switch action {
+		case "limit", "segments", "proxy":
+			if t.cancel != nil {
+				return errors.New("pause the transfer first")
+			}
+			r := t.Request
+			var err error
+			switch action {
+			case "limit":
+				r.Limit, err = strconv.ParseInt(value, 10, 64)
+			case "segments":
+				r.Segments, err = strconv.Atoi(value)
+			case "proxy":
+				r.Proxy = value
+			}
+			if err != nil {
+				return err
+			}
+			if err := r.Validate(); err != nil {
+				return err
+			}
+			t.Request = r
 		case "pause", "cancel":
 			if t.Status == "complete" || t.Status == "canceled" {
 				return errors.New("already finished")

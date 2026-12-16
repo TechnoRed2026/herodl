@@ -34,8 +34,13 @@ func qty(n float64) string {
 	}
 	return fmt.Sprintf("%.1f%s", n, unit[i])
 }
-func rate(n float64) string   { return qty(n) + "/s" }
-func (m *model) theme() Theme { return themeByName(m.a.cfg.Theme) }
+func rate(n float64) string { return qty(n) + "/s" }
+func (m *model) theme() Theme {
+	if m.page == "picker" && m.prefs.row == 0 {
+		return themeByName(m.prefs.options[m.prefs.cursor])
+	}
+	return themeByName(m.a.cfg.Theme)
+}
 func (m *model) icon(icon, fallback string) string {
 	if m.ascii {
 		return fallback
@@ -68,7 +73,7 @@ type hit struct {
 
 func (m *model) footer() (string, []hit) {
 	t := m.theme()
-	items := []string{"a Add", "v Paste", "space Pause", "t Speed", "g Window", "? Help", "q Quit", "x Cancel"}
+	items := []string{"a Add", "v Paste", "space Pause", "t Speed", "s Settings", "? Help", "q Quit", "g Window", "x Cancel"}
 	if m.page != "" {
 		items = []string{"esc Back"}
 	}
@@ -88,6 +93,9 @@ func (m *model) footer() (string, []hit) {
 		}
 	}
 	if m.page == "servers" {
+		items = []string{"enter Select", "esc Back"}
+	}
+	if m.page == "settings" || m.page == "picker" {
 		items = []string{"enter Select", "esc Back"}
 	}
 	if m.field != "" {
@@ -201,6 +209,13 @@ func at(lines []string, i int) string {
 func (m *model) screen() []string {
 	t := m.theme()
 	switch m.page {
+	case "settings", "picker":
+		return m.settingsView()
+	case "changes":
+		return []string{color(t.A3, "HERODL   /   "+version), "",
+			color(t.Green, m.icon("\uf067", "+")+"  New"), "  Segmented queue and native Ookla HTTP tests", "  Public share checklists and proxy profiles", "",
+			color(t.A1, m.icon("\uf0e7", "*")+"  Improved"), "  Live themes, split view and traffic history", "",
+			color(t.Yellow, m.icon("\uf0ad", "!")+"  Fixed"), "  Use the directory TLS host for Ookla servers"}
 	case "speed", "servers", "license":
 		return m.speedView()
 	case "files":
@@ -211,6 +226,9 @@ func (m *model) screen() []string {
 		return []string{color(t.A1, "HERO  /  CONTROLS"), "",
 			"a    Add URL or .txt list    v    Clipboard",
 			"j/k  Select transfer         g    Time window",
+			"s    Settings                c    Changes",
+			"t    Speed test              p    Job proxy",
+			"l    Limit (B/s)             b    Segments",
 			"n    Rename                  f    Move folder",
 			"o    Open file               d    Show folder",
 			"x    Cancel                  r    Retry",

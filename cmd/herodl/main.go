@@ -59,16 +59,18 @@ func clean(s string) string {
 }
 
 type settings struct {
-	SpeedID    string       `json:"speed_server"`
-	Accepted   bool         `json:"speed_notice_accepted"`
-	Dir        string       `json:"folder"`
-	Segments   int          `json:"segments"`
-	Jobs       int          `json:"concurrent"`
-	Limit      int64        `json:"speed_limit"`
-	Theme      string       `json:"theme"`
-	Layout     string       `json:"layout"`
-	Animations bool         `json:"animations"`
-	Proxy      proxy.Config `json:"proxy"`
+	Font          string       `json:"font_family"`
+	Notifications bool         `json:"notifications"`
+	SpeedID       string       `json:"speed_server"`
+	Accepted      bool         `json:"speed_notice_accepted"`
+	Dir           string       `json:"folder"`
+	Segments      int          `json:"segments"`
+	Jobs          int          `json:"concurrent"`
+	Limit         int64        `json:"speed_limit"`
+	Theme         string       `json:"theme"`
+	Layout        string       `json:"layout"`
+	Animations    bool         `json:"animations"`
+	Proxy         proxy.Config `json:"proxy"`
 }
 type app struct {
 	base  string
@@ -96,6 +98,8 @@ func (a *app) load() error {
 		return err
 	}
 	a.cfg = settings{Dir: filepath.Join(home, "Downloads"), Segments: 8, Jobs: 3, Theme: "hero", Layout: "split", Animations: true}
+	a.cfg.Font = "JetBrainsMono Nerd Font"
+	a.cfg.Notifications = true
 	a.cfg.Proxy.Default = "system"
 	if err := store.Read(filepath.Join(base, "settings.json"), &a.cfg); err != nil {
 		return err

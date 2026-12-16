@@ -68,6 +68,15 @@ func TestInvalidEndpoints(t *testing.T) {
 		}
 	}
 }
+func TestTLSHostname(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return reply(200, `[{"id":"7","name":"Server","url":"http://near.example.com:8080/speedtest/upload.php","host":"near.example.com.prod.hosts.ooklaserver.net:8080"}]`)
+	})}
+	got, err := Servers(t.Context(), client)
+	if err != nil || len(got) != 1 || got[0].base != "https://near.example.com.prod.hosts.ooklaserver.net:8080/speedtest/" {
+		t.Fatal(got, err)
+	}
+}
 
 func TestDirectoryFailures(t *testing.T) {
 	for _, body := range []string{`[]`, `{`, `not JSON`, strings.Repeat(" ", 256<<10) + nearby} {

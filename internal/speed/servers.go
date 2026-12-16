@@ -91,8 +91,8 @@ func Servers(ctx context.Context, client *http.Client) ([]Server, error) {
 		return nil, errors.New("Ookla directory too large")
 	}
 	var entries []struct {
-		ID                 json.RawMessage
-		Name, Sponsor, URL string
+		ID                       json.RawMessage
+		Name, Sponsor, URL, Host string
 	}
 	if err := json.Unmarshal(data, &entries); err != nil {
 		return nil, fmt.Errorf("Ookla directory: %w", err)
@@ -103,6 +103,15 @@ func Servers(ctx context.Context, client *http.Client) ([]Server, error) {
 		// Directory responses have used both quoted and numeric IDs.
 		id := strings.Trim(string(entry.ID), `"`)
 		base := serverBase(entry.URL)
+		// The legacy URL may name an HTTP-only alias. The directory's host
+		// field names the TLS endpoint covered by the server certificate.
+		if entry.Host != "" && base != "" {
+			u, _ := url.Parse(base)
+			if strings.ContainsAny(entry.Host, "/@?#\\") {
+				continue
+			}
+			base = serverBase("https://" + entry.Host + u.Path + "upload.php")
+		}
 		if !serverIDPattern.MatchString(id) || base == "" || seen[id] {
 			continue
 		}

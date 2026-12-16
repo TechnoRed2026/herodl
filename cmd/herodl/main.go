@@ -1,0 +1,324 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/atotto/clipboard"
+	"github.com/gofrs/flock"
+	"herodl/internal/store"
+	"herodl/internal/transfer"
+)
+
+var version, build = "0.1.0", "dev"
+
+const usage = `HeroDL
+  herodl get [flags] URL...     download files or a .txt list
+  herodl add [flags] URL...     queue without starting
+  herodl run | list [--json]
+  herodl pause|resume|cancel|retry|open|show ID
+  herodl rename|folder ID VALUE
+  flags: --dir DIR --name FILE --segments N --jobs N --limit BPS
+         --global-limit BPS --sha256 HEX --clipboard`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "herodl:", clean(err.Error()))
+		os.Exit(1)
+	}
+}
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+type settings struct {
+	Dir      string `json:"folder"`
+	Segments int    `json:"segments"`
+	Jobs     int    `json:"concurrent"`
+	Limit    int64  `json:"speed_limit"`
+}
+type app struct {
+	base string
+	cfg  settings
+	q    *transfer.Queue
+}
+
+func (a *app) options() transfer.Options {
+	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit}
+}
+func (a *app) load() error {
+	base := os.Getenv("HERODL_CONFIG")
+	if base == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		base = filepath.Join(dir, "herodl")
+	}
+	a.base = base
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	a.cfg = settings{Dir: filepath.Join(home, "Downloads"), Segments: 8, Jobs: 3}
+	if err := store.Read(filepath.Join(base, "settings.json"), &a.cfg); err != nil {
+		return err
+	}
+	if a.cfg.Jobs < 1 || a.cfg.Jobs > 32 || a.cfg.Segments < 1 || a.cfg.Segments > 32 || a.cfg.Limit < 0 {
+		return errors.New("invalid concurrency or speed limit in settings.json")
+	}
+	return os.MkdirAll(base, 0700)
+}
+func run(args []string) (result error) {
+	if len(args) == 0 {
+		args = []string{"help"}
+	}
+	cmd, args := args[0], args[1:]
+	switch cmd {
+	case "--version", "version":
+		fmt.Println("herodl", version, build)
+		return nil
+	case "--help", "-h", "help":
+		fmt.Println(usage)
+		return nil
+	}
+	a := &app{}
+	if err := a.load(); err != nil {
+		return err
+	}
+	lock := flock.New(filepath.Join(a.base, "queue.lock"))
+	ok, err := lock.TryLock()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("HeroDL is already managing this queue; use the open manager")
+	}
+	defer lock.Unlock()
+	a.q, err = transfer.Load(filepath.Join(a.base, "queue.json"), a.options())
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, a.q.Close()) }()
+	if strings.HasPrefix(cmd, "https://") || strings.HasPrefix(cmd, "http://") {
+		args = append([]string{cmd}, args...)
+		cmd = "get"
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	switch cmd {
+	case "list":
+		if len(args) > 0 && args[0] == "--json" {
+			jobs := a.q.Jobs()
+			for i := range jobs {
+				jobs[i].URL = ""
+				jobs[i].Proxy = ""
+			}
+			return json.NewEncoder(os.Stdout).Encode(jobs)
+		}
+		for _, j := range a.q.Jobs() {
+			printJob(j)
+		}
+		return nil
+	case "get", "add":
+		f := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		var r transfer.Request
+		f.IntVar(&r.Segments, "segments", a.cfg.Segments, "connections per file")
+		f.IntVar(&a.cfg.Jobs, "jobs", a.cfg.Jobs, "concurrent files")
+		f.Int64Var(&r.Limit, "limit", 0, "bytes/sec per file")
+		f.Int64Var(&a.cfg.Limit, "global-limit", a.cfg.Limit, "bytes/sec in total")
+		f.StringVar(&r.SHA256, "sha256", "", "expected checksum")
+		f.StringVar(&a.cfg.Dir, "dir", a.cfg.Dir, "destination folder")
+		name := f.String("name", "", "output filename")
+		clip := f.Bool("clipboard", false, "read clipboard")
+		if err := f.Parse(args); err != nil {
+			return err
+		}
+		if a.cfg.Jobs < 1 || a.cfg.Jobs > 32 || a.cfg.Limit < 0 {
+			return errors.New("invalid jobs or limit")
+		}
+		input := f.Args()
+		if *clip {
+			raw, err := clipboard.ReadAll()
+			if err != nil {
+				return err
+			}
+			input = append(input, raw)
+		}
+		requests, err := prepare(input, a.cfg.Dir, *name, r)
+		if err != nil {
+			return err
+		}
+		ids, err := a.q.Add(requests)
+		if err != nil {
+			return err
+		}
+		if cmd == "add" {
+			fmt.Println("queued", ids)
+			return nil
+		}
+	case "run":
+	case "resume", "retry", "pause", "cancel", "rename", "folder", "open", "show":
+		if len(args) < 1 {
+			return errors.New("expected job ID")
+		}
+		id, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		if cmd == "open" || cmd == "show" {
+			for _, j := range a.q.Jobs() {
+				if j.ID == id {
+					return openJob(j, cmd == "show")
+				}
+			}
+			return errors.New("unknown job")
+		}
+		if err = a.q.Action(id, cmd, strings.Join(args[1:], " ")); err != nil {
+			return err
+		}
+		if cmd != "resume" && cmd != "retry" {
+			return nil
+		}
+	default:
+		return fmt.Errorf("unknown command %q; run herodl help", cmd)
+	}
+	wanted := map[int]bool{}
+	for _, j := range a.q.Jobs() {
+		if j.Status == "queued" {
+			wanted[j.ID] = true
+		}
+	}
+	a.q.Start(a.options())
+	done := make(chan struct{})
+	go func() { a.q.Wait(); close(done) }()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+	}
+	for _, j := range a.q.Jobs() {
+		if wanted[j.ID] {
+			printJob(j)
+			if j.Status != "complete" {
+				result = errors.New("one or more downloads failed")
+			}
+		}
+	}
+	return result
+}
+func printJob(j transfer.Job) {
+	fmt.Printf("%d\t%s\t%s\t%d/%d\t%.0f B/s avg\t%s\n", j.ID, j.Status, clean(j.Path), j.Done, j.Total, j.Average(), clean(j.Error))
+}
+func openJob(j transfer.Job, folder bool) error {
+	target := j.Path
+	if folder {
+		target = filepath.Dir(target)
+	} else if j.Status != "complete" {
+		return errors.New("file not complete")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	program := "xdg-open"
+	switch runtime.GOOS {
+	case "darwin":
+		program = "open"
+	case "windows":
+		program = "explorer.exe"
+	}
+	return exec.CommandContext(ctx, program, target).Run()
+}
+
+func sources(inputs []string) ([]string, error) {
+	var urls []string
+	for _, input := range inputs {
+		input = strings.Trim(strings.TrimSpace(input), `"'`)
+		if !strings.HasPrefix(input, "http") && strings.HasSuffix(strings.ToLower(input), ".txt") {
+			name := strings.ReplaceAll(input, `\ `, " ")
+			if u, err := url.Parse(name); err == nil && u.Scheme == "file" {
+				name = u.Path
+			}
+			st, err := os.Stat(name)
+			if err != nil {
+				return nil, err
+			}
+			if !st.Mode().IsRegular() || st.Size() > 2<<20 {
+				return nil, errors.New("expected a list file under 2 MiB")
+			}
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return nil, err
+			}
+			input = strings.TrimPrefix(string(data), "\ufeff")
+		}
+		for _, line := range strings.Split(input, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			for _, raw := range strings.Fields(line) {
+				urls = append(urls, strings.Trim(raw, `"'`))
+			}
+		}
+	}
+	if len(urls) == 0 {
+		return nil, errors.New("enter an HTTP(S) URL or .txt file")
+	}
+	return urls, nil
+}
+func filename(s string) string {
+	s = strings.Trim(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`\/:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, s), " .")
+	if !filepath.IsLocal(s) || s == "" {
+		return "download"
+	}
+	return s
+}
+func prepare(input []string, dir, name string, r transfer.Request) ([]transfer.Request, error) {
+	urls, err := sources(input)
+	if err != nil {
+		return nil, err
+	}
+	if len(urls) > 1 && (name != "" || r.SHA256 != "") {
+		return nil, errors.New("--name and --sha256 require one file")
+	}
+	var out []transfer.Request
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return nil, errors.New("invalid URL")
+		}
+		n := name
+		if n == "" {
+			n = path.Base(u.Path)
+		}
+		r.URL, r.Path = raw, filepath.Join(dir, filename(n))
+		if err := r.Validate(); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}

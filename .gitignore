@@ -1,0 +1,9 @@
+/herodl
+*.exe
+*.test
+*.part
+*.part.json
+/dist/
+.env*
+.DS_Store
+coverage.out

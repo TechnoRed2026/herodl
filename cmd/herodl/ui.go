@@ -38,10 +38,13 @@ type model struct {
 	ctx                         context.Context
 	ascii                       bool
 	w, h, selected, window      int
+	mouseX, mouseY, scroll      int
+	hits                        []hit
 	page, field, status, update string
 	input                       textinput.Model
 	jobs                        []transfer.Job
 	start, last, saved          time.Time
+	noticeUntil                 time.Time
 	eased                       map[int]float64
 	glide                       float64
 }
@@ -63,7 +66,7 @@ func dashboard(ctx context.Context, a *app, ascii bool) error {
 	m := &model{ctx: ctx, a: a, ascii: ascii, input: textinput.New(), start: now, last: now, saved: now, eased: map[int]float64{}}
 	a.q.Start(a.options())
 	m.jobs = a.q.Jobs()
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil
 	}
@@ -105,6 +108,10 @@ func fraction(j transfer.Job) float64 {
 func (m *model) animate(now time.Time) tea.Cmd {
 	dt := now.Sub(m.last).Seconds()
 	m.last = now
+	if !m.noticeUntil.IsZero() && now.After(m.noticeUntil) {
+		m.status = ""
+		m.noticeUntil = time.Time{}
+	}
 	if jobs, ok := m.a.q.TryJobs(); ok {
 		if m.a.cfg.Notifications {
 			for i, j := range jobs {
@@ -128,11 +135,12 @@ func (m *model) animate(now time.Time) tea.Cmd {
 	return m.tick()
 }
 func (m *model) edit(field, value string) tea.Cmd {
+	m.status = ""
 	m.field = field
 	m.input = textinput.New()
-	m.input.Prompt = "> "
+	m.input.Prompt = ""
 	m.input.CharLimit = 16384
-	m.input.Width = max(5, m.w-9)
+	m.input.Width = max(5, m.fieldWidth()-5)
 	m.input.SetValue(value)
 	m.input.CursorEnd()
 	return m.input.Focus()
@@ -187,6 +195,7 @@ func (m *model) act(action, value string) tea.Cmd {
 }
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
+	previousStatus := m.status
 	switch x := msg.(type) {
 	case fontsMsg:
 		m.prefs.fonts = x
@@ -212,13 +221,23 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if x.servers != nil && m.page == "speed" && m.speed.stop == nil {
 			m.page, m.status = "servers", ""
 			m.speed.servers, m.speed.index = x.servers, 0
+			for i, host := range x.servers {
+				if host.ID == m.a.cfg.SpeedID {
+					m.speed.index = i
+					break
+				}
+			}
 		}
 		if x.err != nil {
 			m.status = clean(x.err.Error())
 		}
 	case tea.WindowSizeMsg:
 		m.w, m.h = x.Width, x.Height
-		m.input.Width = max(5, m.w-9)
+		m.input.Width = max(5, m.fieldWidth()-5)
+		if m.field != "" {
+			m.input.SetCursor(m.input.Position())
+		}
+		m.hits = nil
 	case frame:
 		cmd = m.animate(time.Time(x))
 	case notice:
@@ -248,6 +267,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.enqueue(x.files)
 		}
 	case tea.MouseMsg:
+		m.mouseX, m.mouseY = x.X, x.Y
 		switch x.Button {
 		case tea.MouseButtonWheelUp:
 			if m.field == "" {
@@ -261,31 +281,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.Action != tea.MouseActionPress {
 				break
 			}
-			if x.Y == m.h-1 {
-				_, buttons := m.footer()
-				for _, b := range buttons {
-					if x.X >= b.from && x.X < b.to {
-						if m.field != "" {
-							key := tea.KeyEnter
-							if b.key == "esc" {
-								key = tea.KeyEsc
-							}
-							return m.Update(tea.KeyMsg{Type: key})
-						}
-						cmd = m.key(b.key)
-						break
+			for _, b := range m.hits {
+				if !b.contains(x.X, x.Y) {
+					continue
+				}
+				if m.field != "" {
+					key := tea.KeyEnter
+					if b.key == "esc" {
+						key = tea.KeyEsc
 					}
+					return m.Update(tea.KeyMsg{Type: key})
 				}
-			} else if m.field != "" {
+				switch b.key {
+				case "job":
+					m.selected = b.index
+				case "option":
+					cmd = m.clickOption(b.index)
+				default:
+					cmd = m.key(b.key)
+				}
 				break
-			} else if m.page == "settings" || m.page == "picker" || m.page == "files" || m.page == "servers" {
-				cmd = m.clickOption(x.Y)
-			} else if m.page == "" {
-				g := m.geometry()
-				i := g.first + (x.Y-3)/g.stride
-				if x.X < g.left && x.Y >= 3 && i < len(m.jobs) && i < g.first+g.count {
-					m.selected = i
-				}
 			}
 		}
 	case tea.KeyMsg:
@@ -319,6 +334,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else if x.Paste && m.page == "" {
 			cmd = m.prepare(string(x.Runes), false)
+		} else if m.page == "" && len(m.jobs) == 0 && x.Type == tea.KeyRunes && len(x.Runes) > 1 {
+			// Terminals without bracketed paste deliver links as a batch of runes.
+			cmd = m.edit("add", string(x.Runes))
 		} else {
 			cmd = m.key(x.String())
 		}
@@ -333,6 +351,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.waiting = m.waiting[1:]
 		_, prompt := m.Update(next)
 		cmd = tea.Batch(cmd, prompt)
+	}
+	if previousStatus != m.status {
+		m.noticeUntil = m.last.Add(6 * time.Second)
 	}
 	return m, cmd
 }
@@ -359,6 +380,11 @@ func (m *model) key(k string) tea.Cmd {
 	if m.page != "" {
 		if k == "esc" || k == "?" || k == "q" {
 			m.page = ""
+			m.scroll = 0
+		} else if k == "up" || k == "k" {
+			m.scroll = max(0, m.scroll-1)
+		} else if k == "down" || k == "j" {
+			m.scroll++
 		}
 		return nil
 	}
@@ -382,6 +408,11 @@ func (m *model) key(k string) tea.Cmd {
 		m.selected = max(0, len(m.jobs)-1)
 	case "a":
 		return m.edit("add", "")
+	case "enter":
+		if len(m.jobs) == 0 {
+			return m.edit("add", "")
+		}
+		return m.act("open", "")
 	case "v", "ctrl+v":
 		return m.prepare("", true)
 	case "g":
@@ -419,7 +450,7 @@ func (m *model) key(k string) tea.Cmd {
 			return m.edit("rename", filepath.Base(j.Path))
 		case "f":
 			return m.edit("folder", filepath.Dir(j.Path))
-		case "o", "enter":
+		case "o":
 			return m.act("open", "")
 		case "d":
 			return m.act("show", "")

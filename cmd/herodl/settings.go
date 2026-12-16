@@ -19,45 +19,7 @@ type preferences struct {
 
 var labels = []string{"Theme", "Layout", "Font family", "Animations", "Default folder", "Segments", "Concurrent files", "Speed limit (B/s)", "Proxy", "Test proxy", "Notifications", "Changelog"}
 
-func (m *model) settingsView() []string {
-	p, c, t := m.prefs, m.a.cfg, m.theme()
-	title := "SETTINGS"
-	index := p.row
-	on := func(v bool) string {
-		if v {
-			return "on"
-		}
-		return "off"
-	}
-	values := []string{c.Theme, c.Layout, c.Font, on(c.Animations), c.Dir, fmt.Sprint(c.Segments), fmt.Sprint(c.Jobs), fmt.Sprint(c.Limit), proxyLabel(c.Proxy.Default), "", on(c.Notifications), version}
-	if m.page == "picker" {
-		title = strings.ToUpper(labels[p.row])
-		values = p.options
-		index = p.cursor
-	}
-	lines := []string{color(t.A3, title) + "    " + color(t.A1, "Hero") + color(t.A3, "DL") + "  " + color(t.Green, "OK") + "  " + color(t.Yellow, "WAIT") + "  " + color(t.Red, "ERROR")}
-	for i := max(0, index-m.h+7); i < len(values) && len(lines) < m.h-5; i++ {
-		value := clean(values[i])
-		if (m.page == "picker" && p.row == 2) || (m.page == "settings" && i == 2) {
-			if p.fonts[value] {
-				value += "  [installed]"
-			} else {
-				value += "  [not installed]"
-			}
-		}
-		if m.page == "settings" {
-			value = fmt.Sprintf("%-19s %s", labels[i], value)
-		}
-		if i == index {
-			value = color(t.A1, "> "+value)
-		} else {
-			value = "  " + value
-		}
-		lines = append(lines, value)
-	}
-	return lines
-}
-func (m *model) clickOption(y int) tea.Cmd {
+func (m *model) clickOption(i int) tea.Cmd {
 	var index *int
 	var n int
 	key := "enter"
@@ -71,8 +33,7 @@ func (m *model) clickOption(y int) tea.Cmd {
 	case "picker":
 		index, n = &m.prefs.cursor, len(m.prefs.options)
 	}
-	i := max(0, *index-m.h+7) + y - 3
-	if y < 3 || y >= m.h-3 || i >= n {
+	if i < 0 || i >= n {
 		return nil
 	}
 	*index = i

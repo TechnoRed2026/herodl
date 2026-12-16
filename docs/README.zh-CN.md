@@ -35,13 +35,7 @@ herodl update
 
 分栏布局示意：
 
-```text
-HeroDL                                      60 s
-> archive.zip  [######....]  60%  |  DL  _/^^\_/^^
-  guide.pdf    [##########] 100%  |  UL  __/\/____
-                                  |  8.2 MiB/s
-a: Add   Space: Pause/Resume   ?: Help   q: Quit
-```
+![HeroDL 下载队列、实时流量和文件详情](transfers.png)
 
 ## 下载与队列
 

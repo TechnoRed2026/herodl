@@ -51,13 +51,7 @@ herodl update
 
 </div>
 
-```text
-HeroDL                                      60 s
-> archive.zip  [######....]  60%  |  DL  _/^^\_/^^
-  guide.pdf    [##########] 100%  |  UL  __/\/____
-                                  |  8.2 MiB/s
-a: Add   Space: Pause/Resume   ?: Help   q: Quit
-```
+![صف دانلود، نمودار ترافیک و جزئیات فایل در HeroDL](transfers.png)
 
 <div dir="rtl">
 

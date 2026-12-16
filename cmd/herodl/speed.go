@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -135,6 +134,7 @@ type speedMsg struct {
 
 func (m *model) openSpeed() tea.Cmd {
 	m.page = "speed"
+	m.scroll = 0
 	path := m.a.historyPath()
 	return func() tea.Msg {
 		h, err := speed.Load(path)
@@ -149,7 +149,12 @@ func (m *model) speedKey(k string) tea.Cmd {
 			m.a.cfg.Accepted = true
 			return tea.Batch(m.persist(), m.openSpeed())
 		case "n", "esc":
+			m.scroll = 0
 			m.page = ""
+		case "up", "k":
+			m.scroll = max(0, m.scroll-1)
+		case "down", "j":
+			m.scroll++
 		}
 		return nil
 	}
@@ -172,6 +177,7 @@ func (m *model) speedKey(k string) tea.Cmd {
 		if s.stop != nil {
 			s.stop()
 		} else {
+			m.scroll = 0
 			m.page = ""
 		}
 		return nil
@@ -181,6 +187,10 @@ func (m *model) speedKey(k string) tea.Cmd {
 	}
 	cfg, ctx, path, meter := m.a.cfg, m.ctx, m.a.historyPath(), m.a.meter
 	switch k {
+	case "up", "k":
+		m.scroll = max(0, m.scroll-1)
+	case "down", "j":
+		m.scroll++
 	case "s":
 		m.status = "Fetching nearby servers..."
 		return func() tea.Msg {
@@ -208,6 +218,7 @@ func (m *model) speedKey(k string) tea.Cmd {
 			return notice{out, errors.Join(speed.CSV(f, h), f.Close())}
 		}
 	case "enter":
+		m.scroll = 0
 		run, cancel := context.WithCancel(ctx)
 		progress := &atomic.Pointer[speed.Progress]{}
 		s.stop, s.progress = cancel, progress
@@ -223,52 +234,4 @@ func (m *model) speedKey(k string) tea.Cmd {
 		}
 	}
 	return nil
-}
-func (m *model) speedView() []string {
-	s, t := &m.speed, m.theme()
-	if m.page == "license" {
-		return append(strings.Split(speedNotice, "\n"), "", color(t.Yellow, "Accept? [y/n]"))
-	}
-	if m.page == "servers" {
-		lines := []string{color(t.A3, "NEARBY  /  OOKLA")}
-		for i := max(0, s.index-m.h+7); i < len(s.servers); i++ {
-			v := s.servers[i]
-			name := v.ID + "  " + clean(v.Name)
-			if i == s.index {
-				name = color(t.A1, "> "+name)
-			}
-			lines = append(lines, name)
-		}
-		return lines
-	}
-	id := m.a.cfg.SpeedID
-	if id == "" {
-		id = "auto"
-	}
-	lines := []string{color(t.A3, "SPEED TEST  /  BUILT-IN HTTP") + "   " + clean(id)}
-	if s.stop != nil {
-		if p := s.progress.Load(); p != nil {
-			lines = append(lines, color(t.A1, strings.ToUpper(p.Stage))+"   DL "+qty(float64(p.Down))+"   UL "+qty(float64(p.Up)))
-		}
-		v := m.a.meter.View(m.last, 0, 60, m.w-9, m.a.cfg.Animations)
-		lines = append(lines, color(t.Green, " DL  "+traffic.Spark(v.Down, traffic.Peak(v.Down), m.ascii)), color(t.A1, " UL  "+traffic.Spark(v.Up, traffic.Peak(v.Up), m.ascii)))
-	}
-	if len(s.history) == 0 {
-		return append(lines, "", "No results yet")
-	}
-	r := s.history[len(s.history)-1]
-	lines = append(lines, "", clean(r.Backend+"  /  "+r.Server),
-		fmt.Sprintf("Ping %.1f ms   Jitter %.1f ms", r.Ping, r.Jitter),
-		color(t.Green, fmt.Sprintf("DL %.2f Mbps", r.Down))+"   "+color(t.A1, fmt.Sprintf("UL %.2f Mbps", r.Up)), "")
-	var down, up []float64
-	for _, r := range s.history[max(0, len(s.history)-m.w+9):] {
-		down = append(down, r.Down)
-		up = append(up, r.Up)
-	}
-	lines = append(lines, color(t.A3, "HISTORY   Mbps"), color(t.Green, " DL  "+traffic.Spark(down, traffic.Peak(down), m.ascii)), color(t.A1, " UL  "+traffic.Spark(up, traffic.Peak(up), m.ascii)))
-	for i := len(s.history) - 1; i >= 0 && len(lines) < m.h-5; i-- {
-		v := s.history[i]
-		lines = append(lines, fmt.Sprintf("%s  %6.1f ms  %8.2f / %-8.2f  %s", v.Time.Local().Format("2006-01-02 15:04"), v.Ping, v.Down, v.Up, clean(v.Server)))
-	}
-	return lines
 }

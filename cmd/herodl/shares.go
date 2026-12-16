@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"herodl/internal/resolve"
@@ -68,23 +66,4 @@ func (m *model) choose(k string) tea.Cmd {
 		return m.enqueue(files)
 	}
 	return nil
-}
-func (m *model) checklist() []string {
-	s := m.pick
-	lines := []string{color(m.theme().A3, fmt.Sprintf("SELECT FILES   %d / %d", s.cursor+1, len(s.files)))}
-	for i := max(0, s.cursor-m.h+7); i < len(s.files) && len(lines) < m.h-5; i++ {
-		mark := "[ ]"
-		if s.chosen[i] {
-			mark = "[x]"
-		}
-		f := s.files[i]
-		line := fmt.Sprintf("%s  %-10s %s", mark, qty(float64(f.Size)), clean(filepath.Base(f.Path)))
-		if i == s.cursor {
-			line = color(m.theme().A1, "> "+line)
-		} else {
-			line = "  " + line
-		}
-		lines = append(lines, line)
-	}
-	return lines
 }

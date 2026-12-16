@@ -28,7 +28,7 @@ import (
 	"herodl/internal/transfer"
 )
 
-var version, build = "0.1.0", "dev"
+var version, build = "0.1.1", "dev"
 
 const usage = `HeroDL
   herodl [--no-icons]           interactive manager

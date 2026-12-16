@@ -35,13 +35,7 @@ herodl update
 
 Пример двухпанельного режима:
 
-```text
-HeroDL                                      60 s
-> archive.zip  [######....]  60%  |  DL  _/^^\_/^^
-  guide.pdf    [##########] 100%  |  UL  __/\/____
-                                  |  8.2 MiB/s
-a: Add   Space: Pause/Resume   ?: Help   q: Quit
-```
+![Очередь загрузок, график трафика и сведения о файле в HeroDL](transfers.png)
 
 ## Загрузка и очередь
 

@@ -24,19 +24,9 @@ herodl update
 
 Open a new terminal and run `herodl`. Use `herodl --no-icons` for ASCII controls and graphs. For icons, run `herodl font` and select JetBrainsMono Nerd Font in your terminal. `herodl font --list` checks installed families.
 
-```text
- HeroDL  v0.1.0   up to date
- --------------------------------------------------------------------------
- TRANSFERS  03                              | TRAFFIC   60s   0 - 12.4MiB/s
- > archive.zip    running   60%   8.2MiB/s  |  DL   ..-==+#@@+*##**#*++=
-   ############---------   avg  7.6MiB/s    |  UL   ..........-..........
-   manual.pdf     complete 100%   0B/s      |  Today 1.4GiB   Week 8.3GiB
-   #####################   avg  3.2MiB/s    |
-   dataset.tar    paused    12%   0B/s      | FILE #1   archive.zip
-   ##-------------------   avg  1.9MiB/s    |  Peak 12.4MiB/s   ETA 14s
- --------------------------------------------------------------------------
- a Add   v Paste   space Pause   t Speed   s Settings   ? Help   q Quit
-```
+![HeroDL split view showing a sample queue, live traffic and selected file](docs/transfers.png)
+
+[New download](docs/start.png) · [Light theme preview](docs/themes.png)
 
 ## Transfers
 

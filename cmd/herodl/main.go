@@ -20,6 +20,7 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/gofrs/flock"
+	"herodl/internal/proxy"
 	"herodl/internal/store"
 	"herodl/internal/traffic"
 	"herodl/internal/transfer"
@@ -28,13 +29,15 @@ import (
 var version, build = "0.1.0", "dev"
 
 const usage = `HeroDL
+  herodl [--no-icons]           interactive manager
   herodl get [flags] URL...     download files or a .txt list
   herodl add [flags] URL...     queue without starting
   herodl run | list [--json]
   herodl pause|resume|cancel|retry|open|show ID
   herodl rename|folder ID VALUE
   flags: --dir DIR --name FILE --segments N --jobs N --limit BPS
-         --global-limit BPS --sha256 HEX --clipboard`
+         --global-limit BPS --sha256 HEX --clipboard --proxy NAME
+  herodl proxy list | test [NAME] | use NAME | add NAME URL | bypass HOSTS`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -52,13 +55,14 @@ func clean(s string) string {
 }
 
 type settings struct {
-	Dir        string `json:"folder"`
-	Segments   int    `json:"segments"`
-	Jobs       int    `json:"concurrent"`
-	Limit      int64  `json:"speed_limit"`
-	Theme      string `json:"theme"`
-	Layout     string `json:"layout"`
-	Animations bool   `json:"animations"`
+	Dir        string       `json:"folder"`
+	Segments   int          `json:"segments"`
+	Jobs       int          `json:"concurrent"`
+	Limit      int64        `json:"speed_limit"`
+	Theme      string       `json:"theme"`
+	Layout     string       `json:"layout"`
+	Animations bool         `json:"animations"`
+	Proxy      proxy.Config `json:"proxy"`
 }
 type app struct {
 	base  string
@@ -69,7 +73,7 @@ type app struct {
 
 func (a *app) options() transfer.Options {
 	m := a.meter
-	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit, Traffic: func(id int, n int64) { m.Add(id, n, 0) }}
+	return transfer.Options{Max: a.cfg.Jobs, Limit: a.cfg.Limit, Client: a.cfg.Proxy.Client, Traffic: func(id int, n int64) { m.Add(id, n, 0) }}
 }
 func (a *app) load() error {
 	base := os.Getenv("HERODL_CONFIG")
@@ -86,6 +90,7 @@ func (a *app) load() error {
 		return err
 	}
 	a.cfg = settings{Dir: filepath.Join(home, "Downloads"), Segments: 8, Jobs: 3, Theme: "hero", Layout: "split", Animations: true}
+	a.cfg.Proxy.Default = "system"
 	if err := store.Read(filepath.Join(base, "settings.json"), &a.cfg); err != nil {
 		return err
 	}
@@ -137,6 +142,8 @@ func run(args []string) (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	switch cmd {
+	case "proxy":
+		return a.proxyCommand(ctx, args)
 	case "tui", "--no-icons":
 		return dashboard(ctx, a, cmd == "--no-icons" || len(args) > 0 && args[0] == "--no-icons")
 	case "list":
@@ -155,6 +162,7 @@ func run(args []string) (result error) {
 	case "get", "add":
 		f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		var r transfer.Request
+		f.StringVar(&r.Proxy, "proxy", "", "proxy name, URL, system or none")
 		f.IntVar(&r.Segments, "segments", a.cfg.Segments, "connections per file")
 		f.IntVar(&a.cfg.Jobs, "jobs", a.cfg.Jobs, "concurrent files")
 		f.Int64Var(&r.Limit, "limit", 0, "bytes/sec per file")
@@ -176,6 +184,9 @@ func run(args []string) (result error) {
 				return err
 			}
 			input = append(input, raw)
+		}
+		if err := validateProxy(a.cfg.Proxy, r.Proxy); err != nil {
+			return err
 		}
 		requests, err := prepare(input, a.cfg.Dir, *name, r)
 		if err != nil {

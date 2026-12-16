@@ -28,3 +28,19 @@ func TestCLIBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestProxySettings(t *testing.T) {
+	t.Setenv("HERODL_CONFIG", t.TempDir())
+	for _, args := range [][]string{{"proxy", "add", "work", "socks5://localhost:1080"}, {"proxy", "use", "work"}, {"proxy", "bypass", "localhost,*.lan"}} {
+		if err := run(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := app{}
+	if err := a.load(); err != nil || a.cfg.Proxy.Default != "work" || len(a.cfg.Proxy.NoProxy) != 2 {
+		t.Fatal(err)
+	}
+	if err := run([]string{"proxy", "add", "bad", "http://user:example@localhost:9090"}); err == nil {
+		t.Fatal("persisted inline password")
+	}
+}

@@ -184,6 +184,8 @@ func (s *screen) actions() []string {
 	}
 	back := []string{"esc Back"}
 	switch s.page {
+	case "traffic":
+		return []string{"esc Back", "g Window"}
 	case "license":
 		return []string{"y Accept", "n Back"}
 	case "cancel":
@@ -213,13 +215,13 @@ func (s *screen) actions() []string {
 			default:
 				items = append(items, "space Pause")
 			}
-			items = append(items, "? Keys", "s Settings", "t Speed test", "q Quit", "g Window")
+			items = append(items, "? Keys", "s Settings", "t Speed test", "q Quit", "G Traffic", "g Window")
 			if j := s.job(); j.Status != "complete" && j.Status != "canceled" {
 				items = append(items, "x Cancel")
 			}
 			return items
 		}
-		return []string{"t Speed test", "s Settings", "? Keys", "c Changes", "q Quit"}
+		return []string{"t Speed test", "s Settings", "? Keys", "c Changes", "q Quit", "G Graph"}
 	}
 	return back
 }
@@ -278,6 +280,8 @@ func (s *screen) render() {
 		s.composer(empty)
 	case s.page == "":
 		s.transfers()
+	case s.page == "traffic":
+		s.trafficView()
 	default:
 		s.pageView()
 	}

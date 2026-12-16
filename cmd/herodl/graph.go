@@ -1,0 +1,339 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+	"herodl/internal/traffic"
+)
+
+var graphWindows = [...]struct {
+	name    string
+	seconds int
+}{
+	{"60s", 60}, {"5m", 300}, {"1h", 3600},
+}
+
+// Keep the plot aligned across units, directions and the selected-file trace.
+const gutter = 12
+
+func (s *screen) readings(w, window int) traffic.View {
+	return s.a.meter.View(s.last, s.job().ID, graphWindows[window].seconds,
+		2*max(1, w-gutter), s.a.cfg.Animations)
+}
+
+func (s *screen) graphHeader(x, y, w int) string {
+	t := s.t
+	title := s.icon("\uf201  ", "") + "Traffic"
+	toggle := s.icon(" \uf065 ", " + ")
+	if s.page == "traffic" {
+		toggle = s.icon(" \uf066 ", " - ")
+	}
+	if s.target(hit{x + w - 3, y, 3, 1, "G", 0}) {
+		toggle = bold(t.A3, toggle)
+	} else {
+		toggle = t.dim(toggle)
+	}
+	pos := x + w - 3
+	for _, span := range graphWindows {
+		pos -= len(span.name) + 2
+	}
+	s.target(hit{x, y, pos - x, 1, "g", 0})
+	var tabs string
+	for i, span := range graphWindows {
+		label := " " + span.name + " "
+		hover := s.target(hit{pos, y, len(label), 1, "window", i})
+		pos += len(label)
+		switch {
+		case i == s.window && lipgloss.ColorProfile() == termenv.Ascii:
+			tabs += "[" + span.name + "]"
+		case i == s.window:
+			tabs += fill(t.A3, t.BG, label)
+		case hover:
+			tabs += fill(t.Selection, t.FG, label)
+		default:
+			tabs += t.dim(label)
+		}
+	}
+	return s.section(title, tabs+toggle, w)
+}
+
+func (s *screen) rates(v traffic.View, w int) string {
+	t := s.t
+	down, up := rate(float64(v.Current.Down)), rate(float64(v.Current.Up))
+	d, u := s.icon("↓ ", ""), s.icon("↑ ", "")
+	if w >= 48 {
+		d, u = d+"Download  ", u+"Upload  "
+	} else if w >= 38 {
+		d, u = d+"Down ", u+"Up "
+	} else if s.ascii {
+		d, u = "D ", "U "
+	}
+	return pair(color(t.A3, d)+bold(t.A3, down), color(t.A1, u)+bold(t.A1, up), w)
+}
+
+// Round up to a readable tick, so tiny fluctuations don't rescale every frame.
+func scale(peak float64) float64 {
+	unit := 1.
+	for peak >= unit*1024 {
+		unit *= 1024
+	}
+	value := max(1, peak/unit)
+	step := math.Pow10(int(math.Log10(value)))
+	for _, n := range [...]float64{1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10} {
+		if top := n * step; top >= value-1e-10 {
+			if top >= 1000 {
+				return 1024 * unit
+			}
+			return top * unit
+		}
+	}
+	return peak
+}
+
+func tickLabel(n float64) string {
+	units := [...]string{"B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s", "PiB/s", "EiB/s"}
+	i := 0
+	for n >= 1024 && i < len(units)-1 {
+		n /= 1024
+		i++
+	}
+	return strconv.FormatFloat(n, 'f', -1, 64) + units[i]
+}
+
+func timeTicks(w, window int) []int {
+	n := 2
+	if w >= 32 {
+		n = 4
+		if window == 1 {
+			n = 5
+		}
+	}
+	ticks := make([]int, n+1)
+	for i := range ticks {
+		ticks[i] = i * (w - 1) / n
+	}
+	return ticks
+}
+
+func (s *screen) timeline(w, window int) string {
+	width := w - gutter
+	ticks := timeTicks(width, window)
+	line := make([]byte, width)
+	for i := range line {
+		line[i] = ' '
+	}
+	for i, x := range ticks {
+		seconds := graphWindows[window].seconds * (len(ticks) - 1 - i) / (len(ticks) - 1)
+		var label string
+		switch {
+		case seconds == 0:
+			label = "now"
+		case i == 0:
+			label = "-" + graphWindows[window].name
+		case seconds == 150:
+			label = "-2:30"
+		case seconds >= 60:
+			label = fmt.Sprintf("-%dm", seconds/60)
+		default:
+			label = fmt.Sprintf("-%ds", seconds)
+		}
+		start := min(width-len(label), max(0, x-len(label)/2))
+		copy(line[start:], label)
+	}
+	return strings.Repeat(" ", gutter) + s.t.dim(string(line))
+}
+
+// Each terminal cell contains two columns of four Braille dots. Split a
+// steep segment at its midpoint so consecutive samples stay connected.
+func raster(values []float64, top float64, h int, inverted bool) [][]byte {
+	w := len(values) / 2
+	grid := make([][]byte, h)
+	for y := range grid {
+		grid[y] = make([]byte, w)
+	}
+	dots := [2][4]byte{{1, 2, 4, 64}, {8, 16, 32, 128}}
+	last := h*4 - 1
+	height := func(x int) int {
+		n := int(math.Round(values[x] / top * float64(last)))
+		n = min(last, max(0, n))
+		if inverted {
+			return n
+		}
+		return last - n
+	}
+	prev := height(0)
+	for x := range values {
+		y := height(x)
+		next := height(min(x+1, len(values)-1))
+		a, b := y+(prev-y)/2, y+(next-y)/2
+		for row := min(a, b, y); row <= max(a, b, y); row++ {
+			grid[row/4][x/2] |= dots[x%2][row%4]
+		}
+		prev = y
+	}
+	return grid
+}
+
+func asciiStroke(mask byte) rune {
+	switch {
+	case mask&0xc0 == mask:
+		return '_'
+	case mask&0x09 == mask:
+		return '\''
+	case mask&0xc0 != 0 && mask&0x09 != 0:
+		return '|'
+	case mask&0x44 != 0 && mask&0x18 != 0:
+		return '/'
+	case mask&0xa0 != 0 && mask&0x03 != 0:
+		return '\\'
+	default:
+		return '-'
+	}
+}
+
+type lane struct {
+	values             []float64
+	up, mirrored, mini bool
+}
+
+func (s *screen) trace(l lane, h, window int) []string {
+	t := s.t
+	hue, arrow := t.A3, s.icon("↓", "D")
+	if l.up {
+		hue, arrow = t.A1, s.icon("↑", "U")
+	}
+	top := scale(traffic.Peak(l.values))
+	grid := raster(l.values, top, h, l.up && l.mirrored)
+	shading := !s.ascii && !l.mini && lipgloss.ColorProfile() <= termenv.ANSI256
+	w := len(grid[0])
+	ticks := make([]bool, w)
+	for _, x := range timeTicks(w, window) {
+		ticks[x] = true
+	}
+	lines := make([]string, h)
+	guide, edge := mix(t.BG, t.FG, .22), t.edge()
+	for y, cells := range grid {
+		level := h - 1 - y
+		if l.up && l.mirrored {
+			level = y
+		}
+		var line strings.Builder
+		middle := h >= 5 && level == (h-1)/2 && h%2 == 1
+		if !l.mini {
+			text, joint := "", s.icon("│", "|")
+			switch {
+			case level == h-1:
+				text, joint = color(hue, arrow+fmt.Sprintf("%9s", tickLabel(top))), s.icon("┤", "+")
+			case level == 0 && !l.mirrored:
+				text, joint = t.dim("0"), s.icon("┤", "+")
+			case middle:
+				text, joint = t.dim(tickLabel(top/2)), s.icon("┤", "+")
+			}
+			line.WriteString(strings.Repeat(" ", max(0, gutter-2-lipgloss.Width(text))) + text + " " + color(edge, joint))
+		}
+		shade := mix(t.BG, hue, .08+.13*float64(level)/float64(h))
+		var run strings.Builder
+		ink := ""
+		for x, mask := range cells {
+			glyph, fg := ' ', guide
+			switch {
+			case mask != 0:
+				glyph, fg = rune(0x2800)+rune(mask), hue
+				if s.ascii {
+					glyph = asciiStroke(mask)
+				}
+			case shading && l.values[x*2] > top*float64(level+1)/float64(h):
+				glyph, fg = '⣿', shade
+			case !l.mini && (ticks[x] || middle && x%2 == 0):
+				glyph = '·'
+				if s.ascii {
+					glyph = '.'
+				}
+			}
+			if ink != fg && run.Len() > 0 {
+				line.WriteString(color(ink, run.String()))
+				run.Reset()
+			}
+			run.WriteRune(glyph)
+			ink = fg
+		}
+		lines[y] = line.String() + color(ink, run.String())
+	}
+	return lines
+}
+
+func (s *screen) zero(w, window int) string {
+	line := []rune(strings.Repeat(s.icon("─", "-"), w-gutter))
+	for _, x := range timeTicks(len(line), window) {
+		line[x] = '┼'
+		if s.ascii {
+			line[x] = '+'
+		}
+	}
+	return pair("", s.t.dim("0 "), gutter-1) + color(s.t.edge(), s.icon("├", "+")+string(line))
+}
+
+func (s *screen) graph(v traffic.View, h, window int) []string {
+	w := len(v.Down)/2 + gutter
+	down, up := traffic.Peak(v.Down) > 0, traffic.Peak(v.Up) > 0
+	lines := []string{s.rates(v, w)}
+	rows := h - 2
+	if !down && !up {
+		label := s.t.dim("No traffic in this window")
+		space := max(0, (w-lipgloss.Width(label))/2)
+		lines = append(lines, make([]string, rows)...)
+		lines[1+(rows-1)/2] = strings.Repeat(" ", space) + label
+		lines[rows] = s.zero(w, window)
+	} else {
+		// Mirror active directions about zero. An idle direction gives its
+		// space to the other without changing the horizontal time scale.
+		mirrored := down && up
+		baseline := mirrored && rows >= 5
+		if baseline {
+			rows--
+		}
+		n := rows
+		if !down {
+			n = 0
+		} else if up {
+			n = (rows + 1) / 2
+		}
+		if n > 0 {
+			lines = append(lines, s.trace(lane{values: v.Down, mirrored: mirrored}, n, window)...)
+		}
+		if baseline {
+			lines = append(lines, s.zero(w, window))
+		}
+		if rows > n {
+			lines = append(lines, s.trace(lane{values: v.Up, up: true, mirrored: mirrored}, rows-n, window)...)
+		}
+	}
+	return append(lines, s.timeline(w, window))
+}
+
+func (s *screen) trafficView() {
+	t, w, h := s.t, s.w-2, s.bottom-s.top
+	v := s.readings(w, s.window)
+	s.lines[s.top] = " " + s.graphHeader(1, s.top, w)
+	y, end := s.top+1, s.bottom
+	if h >= 12 {
+		y++
+	}
+	if h >= 11 && w >= 42 {
+		end -= 3
+		row := func(label string, down, up float64) string {
+			return " " + fit(t.dim(label), 14) + color(t.A3, s.icon("↓ ", "D ")+fit(rate(down), 12)) + color(t.A1, s.icon("↑ ", "U ")+rate(up))
+		}
+		s.lines[end+1] = row(graphWindows[s.window].name+" average", v.Average, v.UpAverage)
+		s.lines[end+2] = row("Peak", float64(v.Peak.Down), float64(v.Peak.Up))
+	}
+	for i, line := range s.graph(v, end-y, s.window) {
+		s.lines[y+i] = " " + line
+	}
+	s.lines[s.noticeRow] = " " + t.dim("Today  ") + color(t.A3, s.icon("↓ ", "D ")+qty(float64(v.Today.Down))) + "  " + color(t.A1, s.icon("↑ ", "U ")+qty(float64(v.Today.Up)))
+}

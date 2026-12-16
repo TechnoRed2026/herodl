@@ -23,7 +23,7 @@ func (s *screen) pageView() {
 		return
 	case "help":
 		title = "Keyboard shortcuts"
-		actions := []string{"a Add URL or list", "v Paste", "j/k Select file", "Space Pause / resume", "r Retry", "x Cancel", "o Open file", "d Open folder", "n Rename", "f Move", "l Limit speed", "b Segments", "p File proxy", "g Graph window", "t Speed test", "s Settings", "c Changes", "q Quit"}
+		actions := []string{"a Add URL or list", "v Paste", "j/k Select file", "Space Pause / resume", "r Retry", "x Cancel", "o Open file", "d Open folder", "n Rename", "f Move", "l Limit speed", "b Segments", "p File proxy", "g Graph window", "G Expand traffic", "t Speed test", "s Settings", "c Changes", "q Quit"}
 		cols := 1
 		if w >= 50 {
 			cols = 2
@@ -40,11 +40,13 @@ func (s *screen) pageView() {
 		lines = []string{
 			bold(t.Green, s.icon("\uf067  ", "+  ")+"New"),
 			"   Quick add and paste on the first screen",
-			"   Multi-row traffic graph and theme swatches", "",
+			"   Full-screen traffic with clickable time ranges", "",
 			bold(t.A3, s.icon("\uf0e7  ", "*  ")+"Improved"),
+			"   Separate download and upload traces with speed and time axes",
 			"   File progress, transfer details and speed test history",
 			"   Actions follow the selected transfer", "",
 			bold(t.Yellow, s.icon("\uf0ad  ", "!  ")+"Fixed"),
+			"   Steady transfers no longer dip at the live edge",
 			"   Pasted URLs no longer trigger dashboard shortcuts",
 			"   Enter waits for the clipboard in Add URL",
 			"   Malformed links stay editable",
@@ -208,8 +210,8 @@ func (s *screen) speedLines(w int) []string {
 		if progress := p.progress.Load(); progress != nil {
 			lines = append(lines, s.section(strings.ToUpper(progress.Stage), "", w), color(t.A3, "DL "+qty(float64(progress.Down)))+"   "+color(t.A1, "UL "+qty(float64(progress.Up))))
 		}
-		v := s.a.meter.View(s.last, 0, 60, w, s.a.cfg.Animations)
-		return append(lines, s.graph(v, 5)...)
+		v := s.readings(w, 0)
+		return append(lines, s.graph(v, 8, 0)...)
 	}
 	if len(p.history) == 0 {
 		return append(lines, "", t.dim("No saved tests"))

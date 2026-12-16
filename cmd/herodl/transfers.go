@@ -162,48 +162,6 @@ func (s *screen) queue(w, h int) []string {
 	return lines
 }
 
-// The two directions share a scale. Keep the leading edge bright and
-// shade the area underneath so a sustained transfer doesn't fill the pane.
-func (s *screen) graph(v traffic.View, h int) []string {
-	peak := max(traffic.Peak(v.Down), traffic.Peak(v.Up))
-	lines := make([]string, h)
-	if peak == 0 {
-		lines[h/2] = s.t.dim("No traffic in this window")
-		return lines
-	}
-	glyphs := []rune(s.icon(" ▁▂▃▄▅▆▇█", " .:-=+*#@"))
-	for y := 0; y < h; y++ {
-		var line strings.Builder
-		hue := ""
-		var run strings.Builder
-		base := float64(h-y-1) * peak / float64(h)
-		opacity := .16 + .30*float64(h-y)/float64(h)
-		downFill, upFill := mix(s.t.BG, s.t.A3, opacity), mix(s.t.BG, s.t.A1, opacity)
-		grid := mix(s.t.BG, s.t.FG, .25)
-		for i, d := range v.Down {
-			value, ink, shade := d, s.t.A3, downFill
-			if v.Up[i] > base && (d <= base || v.Up[i] < d) {
-				value, ink, shade = v.Up[i], s.t.A1, upFill
-			}
-			n := int(math.Ceil((value - base) * float64(h*8) / peak))
-			glyph := glyphs[min(8, max(0, n))]
-			if n > 8 {
-				ink = shade
-			} else if n <= 0 && !s.ascii && i%4 == 0 {
-				glyph, ink = '·', grid
-			}
-			if ink != hue && run.Len() > 0 {
-				line.WriteString(color(hue, run.String()))
-				run.Reset()
-			}
-			hue = ink
-			run.WriteRune(glyph)
-		}
-		lines[y] = line.String() + color(hue, run.String())
-	}
-	return lines
-}
-
 func (s *screen) totals(v traffic.View, w int) []string {
 	t := s.t
 	lines := []string{s.section("Usage", "", w)}
@@ -216,33 +174,31 @@ func (s *screen) totals(v traffic.View, w int) []string {
 	return lines
 }
 
-func (s *screen) panel(v traffic.View, w, h int, window string) []string {
+func (s *screen) panel(v traffic.View, x, y, w, h int, split bool) []string {
 	t, j := s.t, s.job()
 	eta := "--"
 	if d := j.ETA(); d > 0 {
 		eta = d.Round(time.Second).String()
 	}
-	label := s.icon("\uf080  ", "") + "Traffic"
-	peak := max(traffic.Peak(v.Down), traffic.Peak(v.Up))
-	scale := ""
-	if peak > 0 && w >= 38 {
-		scale = t.dim("Max " + rate(peak) + "  ")
-	}
-	heading := s.section(label, scale+color(t.A3, window), w)
-	down := color(t.A3, s.icon("↓ ", "DL ")+rate(float64(v.Current.Down)))
-	up := color(t.A1, s.icon("↑ ", "UL ")+rate(float64(v.Current.Up)))
-	lines := []string{heading, pair(down, up, w)}
-	if h < 12 {
-		if w >= 60 {
-			lines[1] = pair(down+"   "+up, t.dim("Peak ")+rate(j.Peak)+t.dim("   ETA ")+eta, w)
+	usage := split && h >= 19
+	gh := h - 1
+	if split {
+		gh -= 7
+		if usage {
+			gh -= 5
 		}
-		return append(lines, s.graph(v, max(1, h-2))...)
+		gh = min(gh, 16)
 	}
-	gh := min(6, max(2, h-11))
-	if h >= 16 {
-		gh = min(7, h-14)
+	lines := []string{s.graphHeader(x, y, w)}
+	s.target(hit{x, y + 1, w, gh, "G", 0})
+	lines = append(lines, s.graph(v, gh, s.window)...)
+	if !split {
+		if w >= 86 {
+			stats := t.dim("File peak ") + rate(j.Peak) + t.dim("   ETA ") + eta
+			lines[1] = pair(s.rates(v, 48), stats, w)
+		}
+		return lines
 	}
-	lines = append(lines, s.graph(v, gh)...)
 	lines = append(lines, "", s.section("Selected", t.dim(fmt.Sprintf("#%d", j.ID)), w),
 		bold(t.FG, ansi.Truncate(clean(filepath.Base(j.Path)), w, s.icon("…", "~"))))
 	if j.Error != "" {
@@ -253,10 +209,11 @@ func (s *screen) panel(v traffic.View, w, h int, window string) []string {
 	}
 	lines = append(lines, metric("Now", "Avg", rate(j.Speed), rate(j.Average())),
 		metric("Peak", "ETA", rate(j.Peak), eta), t.dim("Elapsed ")+j.Elapsed.Round(time.Second).String())
-	if traffic.Peak(v.Job) > 0 {
-		lines = append(lines, color(t.A3, traffic.Spark(v.Job, traffic.Peak(v.Job), s.ascii)))
+	if traffic.Peak(v.Job) > 0 && j.Error == "" {
+		mini := s.trace(lane{values: v.Job, mini: true}, 1, s.window)
+		lines = append(lines, t.dim(fit(graphWindows[s.window].name, gutter))+mini[0])
 	}
-	if h-len(lines) >= 4 {
+	if usage {
 		for len(lines) < h-4 {
 			lines = append(lines, "")
 		}
@@ -274,23 +231,21 @@ func (s *screen) transfers() {
 		pw = min(58, w*2/5)
 		qw = w - pw - 3
 	} else if s.a.cfg.Layout != "minimal" && h >= 10 && w >= 42 {
-		qh -= min(7, h/2)
+		qh -= min(11, h/2)
 	}
-	window := []string{"60s", "5m", "1h"}[s.window]
-	v := s.a.meter.View(s.last, s.job().ID, []int{60, 300, 3600}[s.window], pw, s.a.cfg.Animations)
+	window := graphWindows[s.window].name
+	v := s.readings(pw, s.window)
 	lines := s.queue(qw, qh)
 	for i := 0; i < qh; i++ {
 		s.lines[s.top+i] = " " + fit(at(lines, i), qw)
 	}
 	if split {
-		s.target(hit{s.w - 1 - pw, s.top, pw, 1, "g", 0})
-		panel := s.panel(v, pw, h, window)
+		panel := s.panel(v, s.w-1-pw, s.top, pw, h, true)
 		for i := 0; i < h; i++ {
 			s.lines[s.top+i] += color(t.edge(), s.icon(" │ ", " | ")) + fit(at(panel, i), pw)
 		}
 	} else if qh < h {
-		s.target(hit{1, s.top + qh, w, 1, "g", 0})
-		panel := s.panel(v, pw, h-qh, window)
+		panel := s.panel(v, 1, s.top+qh, pw, h-qh, false)
 		for i := qh; i < h; i++ {
 			s.lines[s.top+i] = " " + fit(at(panel, i-qh), pw)
 		}

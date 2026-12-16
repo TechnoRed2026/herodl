@@ -339,6 +339,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m.Update(tea.KeyMsg{Type: key})
 				}
 				switch b.key {
+				case "window":
+					m.window = b.index
 				case "job":
 					m.selected = b.index
 				case "option":
@@ -416,6 +418,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 func (m *model) key(k string) tea.Cmd {
+	if m.page == "" || m.page == "traffic" {
+		switch k {
+		case "g":
+			m.window = (m.window + 1) % len(graphWindows)
+			return nil
+		case "G":
+			if m.page == "" {
+				m.page, m.status = "traffic", ""
+			} else {
+				m.page = ""
+			}
+			return nil
+		}
+	}
 	if m.page == "settings" || m.page == "picker" {
 		return m.settingsKey(k)
 	}
@@ -473,8 +489,6 @@ func (m *model) key(k string) tea.Cmd {
 		return m.act("open", "")
 	case "v", "ctrl+v":
 		return m.prepare("", true)
-	case "g":
-		m.window = (m.window + 1) % 3
 	case "t":
 		if !m.a.cfg.Accepted {
 			m.page = "license"

@@ -26,7 +26,7 @@ Open a new terminal and run `herodl`. Use `herodl --no-icons` for ASCII controls
 
 ![HeroDL split view showing a sample queue, live traffic and selected file](docs/transfers.png)
 
-[New download](docs/start.png) · [Light theme preview](docs/themes.png)
+[Full-screen traffic](docs/traffic.png) · [New download](docs/start.png) · [Light theme preview](docs/themes.png)
 
 ## Transfers
 
@@ -34,7 +34,9 @@ Open a new terminal and run `herodl`. Use `herodl --no-icons` for ASCII controls
 - Pause, resume, cancel, retry, rename, move, open or reveal a file. Set a global cap or limits for individual downloads, in bytes per second. Zero means unlimited.
 - Verify SHA-256 from `--sha256`, a `#sha256=...` fragment, supported share metadata or HTTP digest headers. A mismatch discards the partial file.
 - Drop or paste links and `.txt` lists in terminals that support bracketed paste. List files can contain whitespace-separated URLs and lines starting with `#`. Use the dashboard checklist to pick individual files from a public listing.
-- See current, average and peak speeds, elapsed time and ETA. Global and selected-file graphs cover 60 seconds, 5 minutes or 1 hour. Session and window averages, today's totals, the week starting Monday and the calendar month refer to HeroDL payloads, including speed tests, not all network traffic.
+- See current, average and peak speeds, elapsed time and ETA. Global and selected-file graphs cover 60 seconds, 5 minutes or 1 hour.
+- Click the traffic graph or press `G` to expand it. Downloads and uploads use independent scales so a small upload stays visible during a fast download. When both are active, downloads appear above zero and uploads below. The full-screen view shows each direction's average and highest one-second rate in the selected window.
+- Session and window averages, today's totals, the week starting Monday and the calendar month refer to HeroDL payloads, including speed tests, not all network traffic.
 
 ### CLI
 
@@ -93,7 +95,8 @@ Click rows or footer controls, or use the keyboard:
 | `n` / `f` | Rename / change destination folder |
 | `o` or Enter / `d` | Open completed file / open folder |
 | `b` / `l` / `p` | Segments / byte limit / proxy for a job; pause it first |
-| `g` | Cycle graph window |
+| `g` | Cycle the graph window, or click `60s`, `5m` or `1h` |
+| `G` / Esc | Toggle full-screen traffic / return to transfers |
 | `s` | Settings, live theme preview, font availability and proxy test |
 | `t` | Speed test: `s` selects server, Enter runs, `e` exports CSV, Esc stops |
 | Space / `a` / Enter in a checklist | Toggle one / toggle all / queue selected files |

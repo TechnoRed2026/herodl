@@ -274,7 +274,7 @@ func TestMouseTargetsFollowLayout(t *testing.T) {
 func TestSmallPagesAndASCII(t *testing.T) {
 	m := testModel(t)
 	m.ascii = true
-	for _, page := range []string{"", "settings", "help", "changes", "license", "speed", "cancel"} {
+	for _, page := range []string{"", "traffic", "settings", "help", "changes", "license", "speed", "cancel"} {
 		m.page = page
 		for _, size := range [][2]int{{30, 9}, {64, 15}, {90, 22}, {150, 43}} {
 			m.w, m.h = size[0], size[1]
@@ -299,14 +299,9 @@ func TestSmallPagesAndASCII(t *testing.T) {
 	}
 }
 
-func TestPlotAndStableProgress(t *testing.T) {
+func TestStableProgress(t *testing.T) {
 	m := testModel(t)
 	s := screen{model: m, t: m.theme()}
-	v := traffic.View{Up: []float64{0, 2, 0}, Down: []float64{0, 0, 4}}
-	lines := s.graph(v, 2)
-	if len(lines) != 2 || !strings.HasSuffix(ansi.Strip(lines[0]), " █") || !strings.HasSuffix(ansi.Strip(lines[1]), "██") {
-		t.Fatalf("incorrect scale: %q", lines)
-	}
 	m.jobs[0].Total = 1 << 31
 	m.jobs[0].Done = 1 << 30
 	m.jobs = append(m.jobs, transfer.Job{ID: 2, Status: "complete", Total: 901, Done: 901})

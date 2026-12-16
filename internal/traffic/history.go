@@ -51,7 +51,7 @@ func (m *Meter) trim(now time.Time) {
 	}
 	m.last = now.Unix()
 	for s := range m.data.Seconds {
-		if s <= m.last-3600 {
+		if s < m.last-3600 {
 			delete(m.data.Seconds, s)
 		}
 	}
@@ -106,15 +106,15 @@ func (m *Meter) Save() error {
 }
 
 type View struct {
-	Today, Week, Month, Current Bytes
-	Session, Average            float64
-	Down, Up, Job               []float64
+	Today, Week, Month, Current, Peak Bytes
+	Session, Average, UpAverage       float64
+	Down, Up, Job                     []float64
 }
 
 func (m *Meter) View(now time.Time, id, window, width int, smooth bool) View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	width = max(1, width)
+	width, window = max(1, width), max(1, window)
 	v := View{Down: make([]float64, width), Up: make([]float64, width), Job: make([]float64, width)}
 	d := now.Format(time.DateOnly)
 	v.Today = m.data.Days[d]
@@ -135,17 +135,45 @@ func (m *Meter) View(now time.Time, id, window, width int, smooth bool) View {
 	if smooth {
 		offset = float64(now.Nanosecond()) / 1e9
 	}
+	// A partial second is a byte count, not a rate. Hold the newest complete
+	// sample at the live edge instead of drawing a dip every second.
 	step := float64(window) / float64(width)
+	var newer point
+	pixel := 0
 	for i := 0; i < window; i++ {
-		p := m.data.Seconds[now.Unix()-int64(i)]
-		if i == 1 {
+		p := m.data.Seconds[now.Unix()-1-int64(i)]
+		if i == 0 {
 			v.Current = p.Bytes
+			newer = p
 		}
+		v.Peak.Down = max(v.Peak.Down, p.Down)
+		v.Peak.Up = max(v.Peak.Up, p.Up)
 		v.Average += float64(p.Down) / float64(window)
-		// Share a second between overlapping columns instead of snapping at bucket boundaries.
-		x := (float64(i) + offset) / step
-		for j := int(x); j < width && float64(j) < x+1/step; j++ {
-			weight := min(float64(j+1), x+1/step) - max(float64(j), x)
+		v.UpAverage += float64(p.Up) / float64(window)
+		// Average overlapping seconds on narrow plots, interpolate the line
+		// between measurements when several pixels fit inside one second.
+		if step < 1 {
+			center := float64(i) + .5 + offset
+			for pixel < width {
+				at := (float64(pixel) + .5) * step
+				if at > center && i < window-1 {
+					break
+				}
+				j, f := width-1-pixel, max(0, min(1, center-at))
+				v.Down[j] = f*float64(newer.Down) + (1-f)*float64(p.Down)
+				v.Up[j] = f*float64(newer.Up) + (1-f)*float64(p.Up)
+				v.Job[j] = f*float64(newer.Jobs[id]) + (1-f)*float64(p.Jobs[id])
+				pixel++
+			}
+			newer = p
+			continue
+		}
+		start, end := float64(i)+offset, float64(i+1)+offset
+		if i == 0 {
+			start = 0
+		}
+		for j := int(start / step); j < width && float64(j)*step < end; j++ {
+			weight := min(float64(j+1), end/step) - max(float64(j), start/step)
 			v.Down[width-1-j] += float64(p.Down) * weight
 			v.Up[width-1-j] += float64(p.Up) * weight
 			v.Job[width-1-j] += float64(p.Jobs[id]) * weight
